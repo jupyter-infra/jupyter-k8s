@@ -1,0 +1,11 @@
+# Created stopped, so that the test learns carol's uid before her workspace first starts.
+apiVersion: workspace.jupyter.org/v1alpha1
+kind: Workspace
+metadata:
+  name: carol-private
+  namespace: posix-udir-team
+spec:
+  displayName: "carol-private"
+  desiredStatus: Stopped
+  templateRef:
+    name: posix-udir-private-template

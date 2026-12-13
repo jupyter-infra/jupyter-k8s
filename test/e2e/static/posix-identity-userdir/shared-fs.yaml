@@ -1,0 +1,33 @@
+# One file system for the whole namespace, as a deployer exposes a network file system: a static
+# PersistentVolume and its claim, on a directory of the (single) kind node.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: posix-udir-fs
+  labels:
+    jk8s/e2e: posix-identity-test
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  hostPath:
+    path: /tmp/jk8s-e2e-posix-identity-userdir
+    type: DirectoryOrCreate
+  claimRef:
+    namespace: posix-udir-team
+    name: posix-udir-fs
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: posix-udir-fs
+  namespace: posix-udir-team
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: posix-udir-fs
+  resources:
+    requests:
+      storage: 1Gi
