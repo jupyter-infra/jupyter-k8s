@@ -6,6 +6,8 @@ Distributed under the terms of the MIT license
 package v1alpha1
 
 import (
+	"strings"
+
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -84,7 +86,7 @@ type WorkspaceTemplateSpec struct {
 	// +kubebuilder:validation:XValidation:rule="!self.exists(v, v.name == 'workspace-storage')",message="volume name 'workspace-storage' is reserved"
 	// +kubebuilder:validation:XValidation:rule="!self.exists(v, v.name == 'workspace-shm')",message="volume name 'workspace-shm' is reserved"
 	// +optional
-	DefaultVolumes []VolumeSpec `json:"defaultVolumes,omitempty"`
+	DefaultVolumes []TemplateVolumeSpec `json:"defaultVolumes,omitempty"`
 
 	// VolumeOverrides controls whether a workspace may drop or change DefaultVolumes. When locked, the
 	// volumes of any workspace referencing the template must include the template's defaults, exactly
@@ -383,9 +385,73 @@ func (p *SecurityContextOverridePolicy) Locked() bool {
 	return p != nil && p.Allow != nil && !*p.Allow
 }
 
-// HasIdentityTemplates reports whether a security context default holds a template in an identity field.
+// HasIdentityTemplates reports whether a security context default holds a template in an identity field,
+// or a default volume in its subPath.
 func (s *WorkspaceTemplateSpec) HasIdentityTemplates() bool {
-	return s.DefaultPodSecurityContext.HasTemplates() || s.DefaultContainerSecurityContext.HasTemplates()
+	return s.DefaultPodSecurityContext.HasTemplates() || s.DefaultContainerSecurityContext.HasTemplates() ||
+		s.HasVolumeTemplates()
+}
+
+// HasVolumeTemplates reports whether a default volume's subPath holds a template.
+func (s *WorkspaceTemplateSpec) HasVolumeTemplates() bool {
+	for _, volume := range s.DefaultVolumes {
+		if IsSubPathTemplate(volume.SubPath) {
+			return true
+		}
+	}
+	return false
+}
+
+// TemplateVolumeSpec is a template's default volume: a VolumeSpec whose subPath may hold identity
+// templates, resolved for each workspace at admission.
+// +kubebuilder:validation:XValidation:rule="(has(self.persistentVolumeClaimName) && !has(self.emptyDir)) || (!has(self.persistentVolumeClaimName) && has(self.emptyDir))",message="exactly one of persistentVolumeClaimName or emptyDir must be specified"
+// +kubebuilder:validation:XValidation:rule="!has(self.subPath) || !has(self.emptyDir)",message="subPath applies to persistentVolumeClaimName volumes only, not to emptyDir"
+type TemplateVolumeSpec struct {
+	// Name is a unique identifier for this volume within the pod (maps to pod.spec.volumes[].name)
+	Name string `json:"name"`
+
+	// MountPath is the path where the volume should be mounted (Unix-style path, e.g. /data)
+	MountPath string `json:"mountPath"`
+
+	// PersistentVolumeClaimName is the name of the existing PVC to mount
+	// +kubebuilder:validation:MinLength=1
+	// +optional
+	PersistentVolumeClaimName string `json:"persistentVolumeClaimName,omitempty"`
+
+	// EmptyDir configures a pod-scoped ephemeral volume
+	// +optional
+	EmptyDir *corev1.EmptyDirVolumeSource `json:"emptyDir,omitempty"`
+
+	// SubPath is a directory inside the claim that workspaces mount instead of the claim's root, as for
+	// a workspace volume. It may hold identity templates, as the identity fields of
+	// DefaultPodSecurityContext do: {{ .User.Uid }}, {{ .User.Gid }} and {{ .Namespace.Gid }}, e.g.
+	// "users/{{ .User.Uid }}". The admission webhook resolves them for each workspace, which gets the
+	// resolved path; it must be relative, without empty or '..' segments. The volume lock and
+	// AllowSecondaryStorages compare workspaces against the resolved path.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=4096
+	// +kubebuilder:validation:Pattern=`^(\.|\.\.[^/]+|\.[^/.][^/]*|[^/.][^/]*)(/(\.|\.\.[^/]+|\.[^/.][^/]*|[^/.][^/]*))*$`
+	// +optional
+	SubPath string `json:"subPath,omitempty"`
+
+	// ReadOnly mounts the volume read-only, as for a workspace volume.
+	// +optional
+	ReadOnly bool `json:"readOnly,omitempty"`
+}
+
+// VolumeSpec returns the workspace volume of a default volume, its subPath unresolved. The conversion
+// compiles only while both types have the same fields.
+func (v *TemplateVolumeSpec) VolumeSpec() VolumeSpec {
+	return VolumeSpec(*v.DeepCopy())
+}
+
+// subPathTemplateDelim opens a template action in a subPath.
+const subPathTemplateDelim = "{{"
+
+// IsSubPathTemplate reports whether a subPath holds a template action, which only a template's
+// defaultVolumes may hold.
+func IsSubPathTemplate(subPath string) bool {
+	return strings.Contains(subPath, subPathTemplateDelim)
 }
 
 // AccessTypeLocked reports whether the template pins a workspace's accessType to DefaultAccessType.
