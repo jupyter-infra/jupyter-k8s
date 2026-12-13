@@ -33,8 +33,8 @@ func NewIdentityDefaulter(k8sClient client.Client, defaultTemplateNamespace stri
 	}
 }
 
-// ApplyIdentityDefaults applies the security context defaults of a template whose identity fields
-// hold templates, resolved for the workspace's owner and namespace, and records the owner's uid in the
+// ApplyIdentityDefaults applies the security context and volume defaults of a template whose identity
+// fields or volume subPaths hold templates, resolved for the workspace's owner and namespace, and records the owner's uid in the
 // posix-uid label. The label is written by this defaulter only: a user-supplied one is rejected on
 // create, and the validator guards it on update.
 func (d *IdentityDefaulter) ApplyIdentityDefaults(ctx context.Context, workspace *workspacev1alpha1.Workspace) error {
@@ -87,9 +87,13 @@ func (d *IdentityDefaulter) ApplyIdentityDefaults(ctx context.Context, workspace
 	// broken (a conflict, a lost label). Failing here would block every update, a stop and the
 	// operator's own writes (idle shutdown) included, before the validator's exemptions for those apply.
 	// Skipping is safe: the validator still resolves and holds every other update to the resolved values.
-	if req.Operation == "UPDATE" && !needsIdentity(workspace, template) {
+	if req.Operation == "UPDATE" && !needsIdentity(workspace, template, true) {
 		return nil
 	}
+	// On update, filling in default volumes is optional: if their subPath templates do not resolve,
+	// skip them rather than fail the request, so the workspace can still be stopped. The validator
+	// rejects any other update, since it cannot resolve them either.
+	volumesOnly := req.Operation == "UPDATE" && !needsIdentity(workspace, template, false)
 
 	// A dry run must have no side effects (sideEffects=NoneOnDryRun): it peeks at the uid the owner
 	// would get instead of allocating it.
@@ -98,9 +102,12 @@ func (d *IdentityDefaulter) ApplyIdentityDefaults(ctx context.Context, workspace
 	// the workspace must not resolve it for themselves.
 	identity, err := d.identity.Resolve(ctx, &template.Spec, workspace.Annotations[workspaceutil.AnnotationCreatedBy], workspace.Namespace, dryRun)
 	if err != nil {
+		if volumesOnly {
+			return nil
+		}
 		return fmt.Errorf("failed to resolve the identity of template %q: %w", template.Name, err)
 	}
-	applyIdentity(workspace, identity)
+	applyIdentity(workspace, template, identity)
 
 	// Record the claim only for a template that references .User (UID is 0 otherwise): a shared
 	// template running as the namespace gid claims no user uid.
@@ -120,12 +127,16 @@ func (d *IdentityDefaulter) ApplyIdentityDefaults(ctx context.Context, workspace
 
 // needsIdentity reports whether the defaulter has something to fill on a workspace: a security
 // context the template has a default for and the workspace leaves unset, or the posix-uid label of a
-// template referencing .User. It reads the template only, without resolving any input.
-func needsIdentity(workspace *workspacev1alpha1.Workspace, template *workspacev1alpha1.WorkspaceTemplate) bool {
+// template referencing .User, and with volumes, the default volumes of a template with subPath templates
+// for a workspace declaring none. It reads the template only, without resolving any input.
+func needsIdentity(workspace *workspacev1alpha1.Workspace, template *workspacev1alpha1.WorkspaceTemplate, volumes bool) bool {
 	if workspace.Spec.PodSecurityContext == nil && template.Spec.DefaultPodSecurityContext != nil {
 		return true
 	}
 	if workspace.Spec.ContainerSecurityContext == nil && template.Spec.DefaultContainerSecurityContext != nil {
+		return true
+	}
+	if volumes && len(workspace.Spec.Volumes) == 0 && template.Spec.HasVolumeTemplates() {
 		return true
 	}
 	if posixidentity.ReferencesUser(&template.Spec) {
@@ -139,12 +150,16 @@ func needsIdentity(workspace *workspacev1alpha1.Workspace, template *workspacev1
 // applyIdentity applies the resolved security context defaults like every template default: each
 // context in whole, only to a workspace that sets none. A workspace setting a context gets nothing
 // merged into it; the validator holds its identity fields to the resolved values, naming any that
-// differ.
-func applyIdentity(workspace *workspacev1alpha1.Workspace, identity *posixidentity.Identity) {
+// differ. The default volumes of a template with subPath templates, resolved, go likewise to a
+// workspace that declares no volumes (applyVolumeDefaults leaves them to this step).
+func applyIdentity(workspace *workspacev1alpha1.Workspace, template *workspacev1alpha1.WorkspaceTemplate, identity *posixidentity.Identity) {
 	if workspace.Spec.PodSecurityContext == nil {
 		workspace.Spec.PodSecurityContext = identity.Pod.DeepCopy()
 	}
 	if workspace.Spec.ContainerSecurityContext == nil {
 		workspace.Spec.ContainerSecurityContext = identity.Container.DeepCopy()
+	}
+	if len(workspace.Spec.Volumes) == 0 && template.Spec.HasVolumeTemplates() {
+		workspace.Spec.Volumes = identity.Volumes
 	}
 }

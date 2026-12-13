@@ -95,6 +95,7 @@ var _ = Describe("Volume CRD validation", func() {
 		Entry("dot segment", "./ml"),
 		Entry("hidden directory", ".cache/ml"),
 		Entry("name starting with two dots", "..ml"),
+		Entry("single braces", "{ml}/a{b/c{"),
 	)
 
 	DescribeTable("should reject invalid subPaths",
@@ -115,7 +116,27 @@ var _ = Describe("Volume CRD validation", func() {
 		Entry("trailing parent segment", "namespaces/.."),
 		Entry("empty segment", "namespaces//ml"),
 		Entry("trailing slash", "namespaces/"),
+		Entry("template action", "users/{{ .User.Uid }}"),
+		Entry("two opening braces", "a{{b"),
+		Entry("two opening braces after two dots", "..{{"),
 	)
+
+	It("should accept an identity template in a template default volume subPath", func() {
+		template := &workspacev1alpha1.WorkspaceTemplate{
+			ObjectMeta: metav1.ObjectMeta{Name: "templated-subpath", Namespace: testNamespace},
+			Spec: workspacev1alpha1.WorkspaceTemplateSpec{
+				DisplayName:  "Templated subPath",
+				DefaultImage: crdValidationImage,
+				DefaultVolumes: []workspacev1alpha1.TemplateVolumeSpec{{
+					Name:                      volumeValidationNameData,
+					MountPath:                 volumeValidationMountData,
+					PersistentVolumeClaimName: volumeValidationPVCData,
+					SubPath:                   "users/{{ .User.Uid }}",
+				}},
+			},
+		}
+		Expect(k8sClient.Create(ctx, template, client.DryRunAll)).To(Succeed())
+	})
 
 	It("should reject subPath on an emptyDir volume", func() {
 		workspace := workspaceWithVolume("emptydir-subpath", workspacev1alpha1.VolumeSpec{
@@ -131,6 +152,9 @@ var _ = Describe("Volume CRD validation", func() {
 		Expect(err.Error()).To(ContainSubstring("subPath applies to persistentVolumeClaimName volumes only, not to emptyDir"))
 	})
 })
+
+// crdValidationImage is the image of the templates the CRD validation tests create.
+const crdValidationImage = "jupyter:latest"
 
 func workspaceWithVolume(name string, volume workspacev1alpha1.VolumeSpec) *workspacev1alpha1.Workspace {
 	return &workspacev1alpha1.Workspace{

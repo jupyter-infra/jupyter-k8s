@@ -40,29 +40,41 @@ func (vv *VolumeValidator) ValidateVolumeOwnership(ctx context.Context, workspac
 	return nil
 }
 
-// findDefaultVolume returns the template's default volume of the given name, or nil.
-func findDefaultVolume(template *workspacev1alpha1.WorkspaceTemplate, name string) *workspacev1alpha1.VolumeSpec {
-	if template == nil {
+// templateDefaultVolumes returns the template's default volumes as workspace volumes, subPath
+// templates unresolved.
+func templateDefaultVolumes(template *workspacev1alpha1.WorkspaceTemplate) []workspacev1alpha1.VolumeSpec {
+	if template == nil || len(template.Spec.DefaultVolumes) == 0 {
 		return nil
 	}
+	volumes := make([]workspacev1alpha1.VolumeSpec, len(template.Spec.DefaultVolumes))
 	for i := range template.Spec.DefaultVolumes {
-		if template.Spec.DefaultVolumes[i].Name == name {
-			return &template.Spec.DefaultVolumes[i]
-		}
+		volumes[i] = template.Spec.DefaultVolumes[i].VolumeSpec()
 	}
-	return nil
+	return volumes
 }
 
-// isTemplateDefaultVolume reports whether the volume is one of the template's default volumes, same
-// name and same settings.
-func isTemplateDefaultVolume(volume workspacev1alpha1.VolumeSpec, template *workspacev1alpha1.WorkspaceTemplate) bool {
-	defaultVolume := findDefaultVolume(template, volume.Name)
-	return defaultVolume != nil && equality.Semantic.DeepEqual(*defaultVolume, volume)
+// isTemplateDefaultVolume reports whether the volume is one of the default volumes, same name and same
+// settings.
+func isTemplateDefaultVolume(volume workspacev1alpha1.VolumeSpec, defaults []workspacev1alpha1.VolumeSpec) bool {
+	for i := range defaults {
+		if defaults[i].Name == volume.Name {
+			return equality.Semantic.DeepEqual(defaults[i], volume)
+		}
+	}
+	return false
 }
 
 // validateSecondaryStorages checks if secondary storage volumes are allowed by template. Only the
 // volumes the workspace adds count: the template's own default volumes are always allowed.
 func validateSecondaryStorages(volumes []workspacev1alpha1.VolumeSpec, template *workspacev1alpha1.WorkspaceTemplate) *TemplateViolation {
+	return validateSecondaryStoragesAgainst(volumes, template, templateDefaultVolumes(template))
+}
+
+// validateSecondaryStoragesAgainst is validateSecondaryStorages against the template's default volumes
+// as resolved for the workspace.
+func validateSecondaryStoragesAgainst(
+	volumes []workspacev1alpha1.VolumeSpec, template *workspacev1alpha1.WorkspaceTemplate, defaults []workspacev1alpha1.VolumeSpec,
+) *TemplateViolation {
 	// Check AllowSecondaryStorages setting (default is true if not specified)
 	if template.Spec.AllowSecondaryStorages == nil || *template.Spec.AllowSecondaryStorages {
 		return nil
@@ -70,7 +82,7 @@ func validateSecondaryStorages(volumes []workspacev1alpha1.VolumeSpec, template 
 
 	var added []string
 	for _, volume := range volumes {
-		if !isTemplateDefaultVolume(volume, template) {
+		if !isTemplateDefaultVolume(volume, defaults) {
 			added = append(added, volume.Name)
 		}
 	}
@@ -90,12 +102,20 @@ func validateSecondaryStorages(volumes []workspacev1alpha1.VolumeSpec, template 
 // validateLockedVolumes holds a workspace to the template's default volumes when the template's
 // volumeOverrides lock them: every default volume must be present with the template's settings.
 func validateLockedVolumes(workspace *workspacev1alpha1.Workspace, template *workspacev1alpha1.WorkspaceTemplate) []TemplateViolation {
+	return validateLockedVolumesAgainst(workspace, template, templateDefaultVolumes(template))
+}
+
+// validateLockedVolumesAgainst is validateLockedVolumes against the template's default volumes as
+// resolved for the workspace.
+func validateLockedVolumesAgainst(
+	workspace *workspacev1alpha1.Workspace, template *workspacev1alpha1.WorkspaceTemplate, defaults []workspacev1alpha1.VolumeSpec,
+) []TemplateViolation {
 	if !template.Spec.VolumeOverrides.Locked() {
 		return nil
 	}
 
 	var violations []TemplateViolation
-	for _, defaultVolume := range template.Spec.DefaultVolumes {
+	for _, defaultVolume := range defaults {
 		field := fmt.Sprintf("spec.volumes[%s]", defaultVolume.Name)
 		var found *workspacev1alpha1.VolumeSpec
 		for i := range workspace.Spec.Volumes {

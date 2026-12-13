@@ -335,6 +335,106 @@ var _ = Describe("Identity templates", func() {
 		})
 	})
 
+	Context("subPath templates", func() {
+		const (
+			privateSubPath = "users/" + testTplUserUID
+			testBob        = "bob"
+		)
+		privateVolume := func(subPath string) workspacev1alpha1.VolumeSpec {
+			return workspacev1alpha1.VolumeSpec{
+				Name: "private", MountPath: "/home/jovyan/private", PersistentVolumeClaimName: "team-fs", SubPath: subPath,
+			}
+		}
+		uidOf := func(ws *workspacev1alpha1.Workspace) string {
+			return ws.Labels[workspaceutil.LabelPosixUID]
+		}
+
+		BeforeEach(func() {
+			privateTpl.Spec.DefaultVolumes = templateVolumes(privateVolume(privateSubPath))
+			privateTpl.Spec.VolumeOverrides = &workspacev1alpha1.VolumeOverridePolicy{Allow: ptr.To(false)}
+			privateTpl.Spec.AllowSecondaryStorages = ptr.To(false)
+			Expect(k8sClient.Update(ctx, privateTpl)).To(Succeed())
+		})
+
+		It("mounts each user's directory, resolved at admission", func() {
+			alice, bob := newWorkspace(testIdentityPrivateTemplate), newWorkspace(testIdentityPrivateTemplate)
+			bob.Name = testBob
+			Expect(admit(alice, testPinOwner)).To(Succeed())
+			Expect(admit(bob, testBob)).To(Succeed())
+			Expect(alice.Spec.Volumes).To(Equal([]workspacev1alpha1.VolumeSpec{privateVolume("users/" + uidOf(alice))}))
+			Expect(bob.Spec.Volumes[0].SubPath).To(Equal("users/" + uidOf(bob)))
+			Expect(uidOf(alice)).NotTo(Equal(uidOf(bob)))
+		})
+
+		It("accepts the resolved volume declared by the workspace, and rejects another user's", func() {
+			bob := newWorkspace(testIdentityPrivateTemplate)
+			bob.Name = testBob
+			Expect(admit(bob, testBob)).To(Succeed())
+
+			own := newWorkspace(testIdentityPrivateTemplate)
+			own.Spec.Volumes = []workspacev1alpha1.VolumeSpec{privateVolume("users/" + uidOf(bob))}
+			Expect(admit(own, testBob)).To(Succeed())
+
+			squat := newWorkspace(testIdentityPrivateTemplate)
+			squat.Name = "squat"
+			squat.Spec.Volumes = []workspacev1alpha1.VolumeSpec{privateVolume("users/" + uidOf(bob))}
+			Expect(admit(squat, testPinOwner)).To(MatchError(
+				ContainSubstring("pinned to its definition in template")))
+		})
+
+		It("leaves default volumes without templates to the template defaulter", func() {
+			sharedTpl.Spec.DefaultVolumes = templateVolumes(privateVolume("namespaces/team"))
+			Expect(k8sClient.Update(ctx, sharedTpl)).To(Succeed())
+			ws := newWorkspace(testIdentitySharedTemplate)
+			Expect(admit(ws, testPinOwner)).To(Succeed())
+			Expect(ws.Spec.Volumes).To(Equal([]workspacev1alpha1.VolumeSpec{privateVolume("namespaces/team")}))
+		})
+
+		It("stops a workspace without volumes whose template gained subPath templates that do not resolve", func() {
+			oldWorkspace := newWorkspace(testIdentityPrivateTemplate)
+			Expect(admit(oldWorkspace, testPinOwner)).To(Succeed())
+			oldWorkspace.Spec.Volumes = nil
+
+			ns := &corev1.Namespace{}
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: testDefaultNamespace}, ns)).To(Succeed())
+			delete(ns.Labels, workspaceutil.LabelPosixGID)
+			Expect(k8sClient.Update(ctx, ns)).To(Succeed())
+
+			stopped := oldWorkspace.DeepCopy()
+			stopped.Spec.DesiredStatus = "Stopped"
+			Expect(update(oldWorkspace, stopped, testPinOwner)).To(Succeed())
+			Expect(stopped.Spec.Volumes).To(BeEmpty())
+
+			By("rejecting any other update with the resolution error, not a volume violation")
+			renamed := oldWorkspace.DeepCopy()
+			renamed.Spec.DisplayName = "renamed"
+			err := update(oldWorkspace, renamed, testPinOwner)
+			Expect(err).To(MatchError(ContainSubstring("cannot be resolved")))
+			Expect(err.Error()).NotTo(ContainSubstring("secondary storage"))
+			Expect(err.Error()).NotTo(ContainSubstring("defaultVolumes"))
+		})
+
+		It("rejects an update moving a workspace to another user's directory", func() {
+			bob := newWorkspace(testIdentityPrivateTemplate)
+			bob.Name = testBob
+			Expect(admit(bob, testBob)).To(Succeed())
+			alice := newWorkspace(testIdentityPrivateTemplate)
+			Expect(admit(alice, testPinOwner)).To(Succeed())
+
+			squat := alice.DeepCopy()
+			squat.Spec.Volumes[0].SubPath = "users/" + uidOf(bob)
+			Expect(update(alice, squat, testPinOwner)).To(MatchError(
+				ContainSubstring("pinned to its definition in template")))
+		})
+
+		It("rejects a template whose subPath renders out of the directory", func() {
+			tpl := privateTpl.DeepCopy()
+			tpl.Spec.DefaultVolumes[0].SubPath = testTplUserUID + "/.."
+			Expect(validateTemplateIdentityConsistency(tpl)).To(MatchError(
+				ContainSubstring("must be relative, without empty or '..' segments")))
+		})
+	})
+
 	Context("template consistency", func() {
 		It("rejects a template with identity templates but without runAsNonRoot and Strict", func() {
 			tpl := privateTpl.DeepCopy()

@@ -55,15 +55,15 @@ func TestConstraintsChanged(t *testing.T) {
 		{
 			name: "locked default volumes changed",
 			old: workspacev1alpha1.WorkspaceTemplateSpec{VolumeOverrides: &workspacev1alpha1.VolumeOverridePolicy{Allow: boolPtr(false)},
-				DefaultVolumes: []workspacev1alpha1.VolumeSpec{teamVolume()}},
+				DefaultVolumes: templateVolumes(teamVolume())},
 			new: workspacev1alpha1.WorkspaceTemplateSpec{VolumeOverrides: &workspacev1alpha1.VolumeOverridePolicy{Allow: boolPtr(false)},
-				DefaultVolumes: []workspacev1alpha1.VolumeSpec{teamVolume(), scratchVolume()}},
+				DefaultVolumes: templateVolumes(teamVolume(), scratchVolume())},
 			want: true,
 		},
 		{
 			name: "unlocked default volumes changed",
-			old:  workspacev1alpha1.WorkspaceTemplateSpec{DefaultVolumes: []workspacev1alpha1.VolumeSpec{teamVolume()}},
-			new:  workspacev1alpha1.WorkspaceTemplateSpec{DefaultVolumes: []workspacev1alpha1.VolumeSpec{scratchVolume()}},
+			old:  workspacev1alpha1.WorkspaceTemplateSpec{DefaultVolumes: templateVolumes(teamVolume())},
+			new:  workspacev1alpha1.WorkspaceTemplateSpec{DefaultVolumes: templateVolumes(scratchVolume())},
 			want: false,
 		},
 		{

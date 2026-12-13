@@ -33,8 +33,8 @@ var _ = Describe("Shared memory CRD validation", func() {
 			ObjectMeta: metav1.ObjectMeta{Name: "shm-crd-reserved-template", Namespace: testNamespace},
 			Spec: workspacev1alpha1.WorkspaceTemplateSpec{
 				DisplayName:  "Reserved default volume",
-				DefaultImage: "jupyter:latest",
-				DefaultVolumes: []workspacev1alpha1.VolumeSpec{{
+				DefaultImage: crdValidationImage,
+				DefaultVolumes: []workspacev1alpha1.TemplateVolumeSpec{{
 					Name:                      volumeNameWorkspaceSharedMemory,
 					MountPath:                 testScratchMountPath,
 					PersistentVolumeClaimName: testScratchPVC,
@@ -53,7 +53,7 @@ var _ = Describe("Shared memory CRD validation", func() {
 			ObjectMeta: metav1.ObjectMeta{Name: "shm-crd-template", Namespace: testNamespace},
 			Spec: workspacev1alpha1.WorkspaceTemplateSpec{
 				DisplayName:           "Shared memory",
-				DefaultImage:          "jupyter:latest",
+				DefaultImage:          crdValidationImage,
 				DefaultSharedMemory:   &workspacev1alpha1.SharedMemorySpec{Enabled: boolPtr(false)},
 				SharedMemoryOverrides: &workspacev1alpha1.SharedMemoryOverridePolicy{},
 			},

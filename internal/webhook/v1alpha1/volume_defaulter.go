@@ -14,9 +14,14 @@ func applyVolumeDefaults(workspace *workspacev1alpha1.Workspace, template *works
 	if len(workspace.Spec.Volumes) > 0 || len(template.Spec.DefaultVolumes) == 0 {
 		return
 	}
+	// The IdentityDefaulter applies default volumes with subPath templates, resolved for the workspace,
+	// later in the same request; it fails the request if it cannot.
+	if template.Spec.HasVolumeTemplates() {
+		return
+	}
 
 	workspace.Spec.Volumes = make([]workspacev1alpha1.VolumeSpec, len(template.Spec.DefaultVolumes))
 	for i := range template.Spec.DefaultVolumes {
-		template.Spec.DefaultVolumes[i].DeepCopyInto(&workspace.Spec.Volumes[i])
+		workspace.Spec.Volumes[i] = template.Spec.DefaultVolumes[i].VolumeSpec()
 	}
 }

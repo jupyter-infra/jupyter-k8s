@@ -25,7 +25,7 @@ var _ = Describe("VolumeDefaulter", func() {
 		template = &workspacev1alpha1.WorkspaceTemplate{
 			ObjectMeta: metav1.ObjectMeta{Name: testTemplateName},
 			Spec: workspacev1alpha1.WorkspaceTemplateSpec{
-				DefaultVolumes: []workspacev1alpha1.VolumeSpec{
+				DefaultVolumes: []workspacev1alpha1.TemplateVolumeSpec{
 					{Name: "shared-data", PersistentVolumeClaimName: "fsx-shared-pvc", MountPath: testDataMountPath},
 					{Name: "models", PersistentVolumeClaimName: "ml-models-pvc", MountPath: "/models"},
 				},
@@ -53,7 +53,7 @@ var _ = Describe("VolumeDefaulter", func() {
 
 		It("should deep copy default emptyDir volumes", func() {
 			sizeLimit := resource.MustParse("1Gi")
-			template.Spec.DefaultVolumes = []workspacev1alpha1.VolumeSpec{
+			template.Spec.DefaultVolumes = []workspacev1alpha1.TemplateVolumeSpec{
 				{
 					Name:      "shm",
 					MountPath: "/dev/shm",
@@ -104,13 +104,13 @@ var _ = Describe("VolumeDefaulter", func() {
 		})
 
 		It("should copy subPath and readOnly from default volumes", func() {
-			template.Spec.DefaultVolumes = []workspacev1alpha1.VolumeSpec{
+			template.Spec.DefaultVolumes = []workspacev1alpha1.TemplateVolumeSpec{
 				{Name: "scratch", PersistentVolumeClaimName: "scratch-pvc", MountPath: "/scratch", SubPath: "namespaces/ml", ReadOnly: true},
 			}
 
 			applyVolumeDefaults(workspace, template)
 
-			Expect(workspace.Spec.Volumes).To(Equal(template.Spec.DefaultVolumes))
+			Expect(workspace.Spec.Volumes).To(Equal([]workspacev1alpha1.VolumeSpec{template.Spec.DefaultVolumes[0].VolumeSpec()}))
 		})
 	})
 })
