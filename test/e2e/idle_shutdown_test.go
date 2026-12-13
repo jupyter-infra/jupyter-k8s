@@ -56,6 +56,9 @@ var _ = Describe("Idle Shutdown", Ordered, func() {
 		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Controller deployment rollout timed out")
 
+		By("waiting for the webhooks of the restarted controller to serve")
+		waitForWorkspaceWebhook()
+
 		By("verifying controller is running with short idle check interval")
 		Eventually(func(g Gomega) {
 			args, err := kubectlGet("deployment", "jupyter-k8s-controller-manager",
@@ -129,6 +132,9 @@ var _ = Describe("Idle Shutdown", Ordered, func() {
 			"--timeout=90s")
 		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Controller deployment rollout timed out after restore")
+
+		By("waiting for the webhooks of the restarted controller to serve")
+		waitForWorkspaceWebhook()
 	})
 
 	It("should stop idle workspaces via both network and podExec transports", func() {

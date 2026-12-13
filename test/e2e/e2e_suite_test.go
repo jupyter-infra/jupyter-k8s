@@ -285,19 +285,7 @@ var _ = BeforeSuite(func() {
 	}).WithTimeout(3 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 
 	By("testing webhook endpoint with dry-run API call")
-	Eventually(func(g Gomega) {
-		workspaceFilename := "webhook-readiness-test"
-		group := "webhook"
-		path := BuildTestResourcePath(workspaceFilename, group, "")
-		cmd := exec.Command("kubectl", "apply", "-f", path)
-		_, err := utils.Run(cmd)
-		g.Expect(err).NotTo(HaveOccurred(), "Webhook should be ready to accept requests")
-
-		// Clean up the test workspace immediately
-		cmd = exec.Command("kubectl", "delete", "workspace", workspaceFilename,
-			"-n", "default", "--ignore-not-found")
-		_, _ = utils.Run(cmd)
-	}).WithTimeout(2 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+	waitForWorkspaceWebhook()
 
 	By("waiting for extension API service to be available")
 	Eventually(func(g Gomega) {
