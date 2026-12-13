@@ -80,6 +80,17 @@ var _ = Describe("POSIX Identity User Directories", Ordered, func() {
 		}
 	}
 
+	// kubectlAs runs an idempotent kubectl command as a user of the namespace, retried: the API server
+	// can return transient errors on a loaded CI node.
+	kubectlAs := func(user string, args ...string) {
+		GinkgoHelper()
+		args = append(args, "--as="+user, "--as-group="+posixUsersGroup)
+		Eventually(func(g Gomega) {
+			output, err := utils.Run(exec.Command("kubectl", args...))
+			g.Expect(err).NotTo(HaveOccurred(), output)
+		}, 60*time.Second, 2*time.Second).Should(Succeed())
+	}
+
 	workspacePod := func(workspace string) string {
 		GinkgoHelper()
 		var podName string
@@ -197,10 +208,8 @@ var _ = Describe("POSIX Identity User Directories", Ordered, func() {
 			adminExec(fmt.Sprintf("mkdir -p %[1]s && chown %[2]s:%[2]s %[1]s && chmod 0700 %[1]s", entry, squatterUID))
 
 			By("starting carol's workspace")
-			_, err := utils.Run(exec.Command("kubectl", "patch", "workspace", "carol-private", "-n", namespace,
-				"--type=merge", "-p", `{"spec":{"desiredStatus":"Running"}}`,
-				"--as="+carol, "--as-group="+posixUsersGroup))
-			Expect(err).NotTo(HaveOccurred())
+			kubectlAs(carol, "patch", "workspace", "carol-private", "-n", namespace,
+				"--type=merge", "-p", `{"spec":{"desiredStatus":"Running"}}`)
 
 			By("failing its init container, naming the other uid, before the workspace container runs")
 			pod := workspacePod("carol-private")
@@ -268,9 +277,8 @@ var _ = Describe("POSIX Identity User Directories", Ordered, func() {
 			posixExecOutput(alicePod, namespace, "sh", "-c", "umask 0002 && echo kept > "+sharedMount+"/alice-kept.txt")
 
 			By("deleting alice's private workspace")
-			_, err := utils.Run(exec.Command("kubectl", "delete", "workspace", "alice-private", "-n", namespace,
-				"--wait=true", "--timeout=180s", "--as="+alice, "--as-group="+posixUsersGroup))
-			Expect(err).NotTo(HaveOccurred())
+			kubectlAs(alice, "delete", "workspace", "alice-private", "-n", namespace, "--ignore-not-found", "--wait=false")
+			WaitForWorkspaceDeletion("alice-private", namespace)
 			Expect(adminExec(fmt.Sprintf("cat %s/%s/kept.txt", usersRoot, aliceUID))).To(Equal("kept"))
 
 			By("recreating it: same uid, same directory")
