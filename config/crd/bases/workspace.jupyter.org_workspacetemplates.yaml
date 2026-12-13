@@ -3854,8 +3854,9 @@ spec:
                   The admission webhook copies them onto a workspace that declares no volumes of its own;
                   VolumeOverrides controls whether a workspace may drop or change them.
                 items:
-                  description: VolumeSpec defines a volume to mount from an existing
-                    PVC or emptyDir source.
+                  description: |-
+                    TemplateVolumeSpec is a template's default volume: a VolumeSpec whose subPath may hold identity
+                    templates, resolved for each workspace at admission.
                   properties:
                     emptyDir:
                       description: EmptyDir configures a pod-scoped ephemeral volume
@@ -3895,16 +3896,17 @@ spec:
                       minLength: 1
                       type: string
                     readOnly:
-                      description: |-
-                        ReadOnly mounts the volume read-only. For a claim, the operator also sets readOnly on the pod
-                        volume's persistentVolumeClaim, so no other container of the pod can mount the claim read-write.
+                      description: ReadOnly mounts the volume read-only, as for a
+                        workspace volume.
                       type: boolean
                     subPath:
                       description: |-
-                        SubPath is a directory inside the claim that the operator mounts instead of the claim's root,
-                        through the container's volumeMount.subPath. It must be relative, without empty or '..' segments,
-                        and must already exist on the volume: otherwise the kubelet creates it as root, which fails or
-                        yields a root-owned directory on NFS or Lustre file systems that squash root.
+                        SubPath is a directory inside the claim that workspaces mount instead of the claim's root, as for
+                        a workspace volume. It may hold identity templates, as the identity fields of
+                        DefaultPodSecurityContext do: {{ .User.Uid }}, {{ .User.Gid }} and {{ .Namespace.Gid }}, e.g.
+                        "users/{{ .User.Uid }}". The admission webhook resolves them for each workspace, which gets the
+                        resolved path; it must be relative, without empty or '..' segments. The volume lock and
+                        AllowSecondaryStorages compare workspaces against the resolved path.
                       maxLength: 4096
                       minLength: 1
                       pattern: ^(\.|\.\.[^/]+|\.[^/.][^/]*|[^/.][^/]*)(/(\.|\.\.[^/]+|\.[^/.][^/]*|[^/.][^/]*))*$

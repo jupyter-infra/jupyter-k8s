@@ -174,6 +174,27 @@ _Appears in:_
 
 
 
+## TemplateVolumeSpec
+
+
+
+TemplateVolumeSpec is a template's default volume: a VolumeSpec whose subPath may hold identity
+templates, resolved for each workspace at admission.
+
+_Appears in:_
+- [WorkspaceTemplateSpec](#workspacetemplatespec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name is a unique identifier for this volume within the pod (maps to pod.spec.volumes[].name) |  |  |
+| `mountPath` _string_ | MountPath is the path where the volume should be mounted (Unix-style path, e.g. /data) |  |  |
+| `persistentVolumeClaimName` _string_ | PersistentVolumeClaimName is the name of the existing PVC to mount |  | MinLength: 1 <br />Optional: \{\} <br /> |
+| `emptyDir` _[EmptyDirVolumeSource](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#emptydirvolumesource-v1-core)_ | EmptyDir configures a pod-scoped ephemeral volume |  | Optional: \{\} <br /> |
+| `subPath` _string_ | SubPath is a directory inside the claim that workspaces mount instead of the claim's root, as for<br />a workspace volume. It may hold identity templates, as the identity fields of<br />DefaultPodSecurityContext do: \{\{ .User.Uid \}\}, \{\{ .User.Gid \}\} and \{\{ .Namespace.Gid \}\}, e.g.<br />"users/\{\{ .User.Uid \}\}". The admission webhook resolves them for each workspace, which gets the<br />resolved path; it must be relative, without empty or '..' segments. The volume lock and<br />AllowSecondaryStorages compare workspaces against the resolved path. |  | MaxLength: 4096 <br />MinLength: 1 <br />Pattern: `^(\.\|\.\.[^/]+\|\.[^/.][^/]*\|[^/.][^/]*)(/(\.\|\.\.[^/]+\|\.[^/.][^/]*\|[^/.][^/]*))*$` <br />Optional: \{\} <br /> |
+| `readOnly` _boolean_ | ReadOnly mounts the volume read-only, as for a workspace volume. |  | Optional: \{\} <br /> |
+
+
+
 ## TemplatedPodSecurityContext
 
 
@@ -280,7 +301,7 @@ _Appears in:_
 | `baseEnv` _[EnvVar](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#envvar-v1-core) array_ | BaseEnv specifies environment variables to add to workspaces using this template<br />Variables are added during defaulting if no variable with the same name exists on the workspace |  | MaxItems: 50 <br />Optional: \{\} <br /> |
 | `envRequirements` _[EnvRequirement](#envrequirement) array_ | EnvRequirements specifies validation rules for workspace environment variables |  | MaxItems: 50 <br />Optional: \{\} <br /> |
 | `allowSecondaryStorages` _boolean_ | AllowSecondaryStorages controls whether workspaces using this template<br />can mount additional storage volumes beyond the primary storage | true | Optional: \{\} <br /> |
-| `defaultVolumes` _[VolumeSpec](#volumespec) array_ | DefaultVolumes specifies default additional volumes for workspaces using this template.<br />Each volume references either a pre-existing PVC in the workspace namespace or an emptyDir source.<br />The admission webhook copies them onto a workspace that declares no volumes of its own;<br />VolumeOverrides controls whether a workspace may drop or change them. |  | MaxItems: 10 <br />Optional: \{\} <br /> |
+| `defaultVolumes` _[TemplateVolumeSpec](#templatevolumespec) array_ | DefaultVolumes specifies default additional volumes for workspaces using this template.<br />Each volume references either a pre-existing PVC in the workspace namespace or an emptyDir source.<br />The admission webhook copies them onto a workspace that declares no volumes of its own;<br />VolumeOverrides controls whether a workspace may drop or change them. |  | MaxItems: 10 <br />Optional: \{\} <br /> |
 | `volumeOverrides` _[VolumeOverridePolicy](#volumeoverridepolicy)_ | VolumeOverrides controls whether a workspace may drop or change DefaultVolumes. When locked, the<br />volumes of any workspace referencing the template must include the template's defaults, exactly<br />as defined. |  | Optional: \{\} <br /> |
 | `defaultSharedMemory` _[SharedMemorySpec](#sharedmemoryspec)_ | DefaultSharedMemory is the /dev/shm setting for workspaces using this template; set it, \{\} is<br />enough, to give every workspace of the template the enlarged /dev/shm. Copied in whole onto a<br />workspace that sets no sharedMemory. |  | Optional: \{\} <br /> |
 | `sharedMemoryOverrides` _[SharedMemoryOverridePolicy](#sharedmemoryoverridepolicy)_ | SharedMemoryOverrides controls whether a workspace may deviate from DefaultSharedMemory, including<br />with a volume it mounts at /dev/shm itself. |  | Optional: \{\} <br /> |
