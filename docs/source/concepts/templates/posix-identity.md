@@ -116,6 +116,10 @@ For a user with uid `2047113` in a namespace labelled `workspace.jupyter.org/pos
 
 A workspace moves between the two by changing its `templateRef`. Clear its `spec.podSecurityContext` and `spec.containerSecurityContext` in the same update, so the new template's values apply.
 
+### Shared volumes
+
+Identity templates also apply to the `subPath` of a template's `defaultVolumes`, to mount a directory per user or per namespace of a shared claim. See [Per-user storage](../../dive-deeper/workspace-storage/per-user.md) and [Per-namespace storage](../../dive-deeper/workspace-storage/per-namespace.md).
+
 ### User names in the image
 
 A uid without a `passwd` entry breaks `whoami`, `ssh` and some libraries. The pod never belongs to group `0`, so the image cannot append to `/etc/passwd`; use [nss_wrapper](https://cwrap.org/nss_wrapper.html) instead. The access strategy passes the user's unix name:
