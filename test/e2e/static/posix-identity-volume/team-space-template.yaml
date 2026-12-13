@@ -1,8 +1,8 @@
 # Team space template: runs workspaces as their owner, mounts the team directory of the shared file system,
 # and gives each user a private directory in it, users/<uid>. A default init container, which runs as the
-# user through the pod security context, creates that directory 0700 and fails the pod if another user
-# already owns it. The deployer scaffolds users/ sticky and group-writable (3770, see shared-fs-seed), so
-# only teammates create entries there and none removes another's.
+# user through the pod security context, creates that directory 0700 and fails the pod if the entry is a
+# symlink, not a directory, or another user's. The deployer scaffolds users/ sticky and group-writable
+# (3770, see shared-fs-seed), so only teammates create entries there and none removes another's.
 apiVersion: workspace.jupyter.org/v1alpha1
 kind: WorkspaceTemplate
 metadata:
@@ -35,15 +35,28 @@ spec:
   volumeOverrides:
     allow: false
   defaultInitContainers:
+    # mkdir sets the mode exactly; an existing entry must be the user's own directory, not a symlink:
+    # in the sticky users/, no other uid can then replace it.
     - name: private-dir
       image: busybox:1.36
+      terminationMessagePolicy: FallbackToLogsOnError
       command:
         - sh
         - -c
-        - >-
-          d=/team/users/$(id -u) &&
-          mkdir -p -m 0700 "$d" &&
-          [ "$(stat -c %u "$d")" = "$(id -u)" ]
+        - |
+          uid=$(id -u)
+          d=/team/users/$uid
+          mkdir -m 0700 "$d" 2>/dev/null
+          if [ -L "$d" ] || [ ! -d "$d" ]; then
+            echo "$d is not a directory" >&2
+            exit 1
+          fi
+          owner=$(stat -c %u "$d")
+          if [ "$owner" != "$uid" ]; then
+            echo "$d belongs to uid $owner, not $uid" >&2
+            exit 1
+          fi
+          chmod 0700 "$d"
       volumeMounts:
         - name: team
           mountPath: /team
