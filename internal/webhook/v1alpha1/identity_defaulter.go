@@ -103,6 +103,11 @@ func (d *IdentityDefaulter) ApplyIdentityDefaults(ctx context.Context, workspace
 	identity, err := d.identity.Resolve(ctx, &template.Spec, workspace.Annotations[workspaceutil.AnnotationCreatedBy], workspace.Namespace, dryRun)
 	if err != nil {
 		if volumesOnly {
+			// The defaulter runs before the validator: failing here would block a stop and the
+			// operator's idle shutdown, before the validator's exemptions for those apply. Log the skip
+			// so a stop that goes through without the default volumes leaves a trace of why.
+			workspacelog.Info("Skipping default volumes: their subPath templates do not resolve",
+				"workspace", workspace.Name, "namespace", workspace.Namespace, "template", template.Name, "error", err.Error())
 			return nil
 		}
 		return fmt.Errorf("failed to resolve the identity of template %q: %w", template.Name, err)

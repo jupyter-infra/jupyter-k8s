@@ -72,7 +72,10 @@ func TestValidateTemplates(t *testing.T) {
 	if err := ValidateTemplates(valid); err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{"{{ .User.Name }}", "{{ .Workspace.Name }}", "{{ .User.Uid", "abc", "{{ .User.Uid }}-1", ""} {
+	for _, text := range []string{
+		"{{ .User.Name }}", "{{ .Workspace.Name }}", "{{ .User.Uid", "abc", "{{ .User.Uid }}-1", "",
+		"{{ range 1000000000000 }}{{ end }}5", `{{ with 1 }}{{ range 3 }}{{ end }}{{ else }}{{ end }}5`,
+	} {
 		spec := &workspacev1alpha1.WorkspaceTemplateSpec{
 			DefaultPodSecurityContext: hardened(&workspacev1alpha1.TemplatedPodSecurityContext{RunAsUser: tpl(text)}),
 		}
@@ -179,12 +182,27 @@ func TestResolveVolumeSubPaths(t *testing.T) {
 }
 
 func TestVolumeSubPathTemplates(t *testing.T) {
-	if err := ValidateTemplates(volumeSpec("users/"+tplUserUID, "teams/"+tplNamespaceGID+"/"+tplUserGID)); err != nil {
+	if err := ValidateTemplates(volumeSpec("users/"+tplUserUID, "teams/"+tplNamespaceGID+"/"+tplUserGID,
+		`teams/{{ if and (gt .Namespace.Gid 0) (not (eq .User.Uid 1)) }}{{ .User.Uid }}{{ else if true }}x{{ end }}{{/* c */}}`,
+	)); err != nil {
 		t.Fatal(err)
 	}
 	for _, text := range []string{
 		"users/{{ .User.Name }}", "users/{{ .User.Uid", tplUserUID + "/..", `{{ "/etc" }}`, `{{ "a//b" }}`,
 		`{{ "{{" }}x`, "users/{{ if false }}x{{ end }}",
+		// unbounded renders
+		"users/{{ range 50000000 }}aaaaaaaaaaaaaaaaaaaa{{ end }}",
+		"{{ range 1000000000000 }}{{ end }}5",
+		`users/{{ if true }}{{ range 3 }}a{{ end }}{{ end }}`,
+		`{{ define "a" }}x{{ end }}{{ define "b" }}{{ template "a" }}{{ template "a" }}{{ end }}{{ template "b" }}`,
+		`users/{{ printf "%0999999d" 1 }}{{ printf "%0999999d" 1 }}`,
+		`{{ $a := "aaaa" }}{{ $a = print $a $a }}{{ $a = print $a $a }}x`,
+		`users/{{ print (printf "%0999999d" 1) (printf "%0999999d" 1) }}`,
+		`users/{{ define "a" }}x{{ end }}`,
+		// inputs other than the three fields
+		"users/{{ .User }}", "users/{{ . }}", `users/{{ printf "%v" .Namespace }}`, "users/{{ $.User.Uid }}",
+		"users/{{ with .User }}{{ .Uid }}{{ end }}", "users/{{ .User.Uid | print }}",
+		`users/{{ if print .User }}x{{ end }}`, `users/{{ if eq .User 1 }}x{{ end }}`,
 	} {
 		if err := ValidateTemplates(volumeSpec(text)); err == nil {
 			t.Errorf("%q: want an error", text)
