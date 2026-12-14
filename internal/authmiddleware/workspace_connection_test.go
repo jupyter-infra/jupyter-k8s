@@ -33,6 +33,8 @@ const (
 	testUIDValue    = "test-uid"
 	testPathValue   = "/workspaces/ns1/app1"
 	testDomainValue = "example.com"
+	// Session token returned by mocked JWT handlers
+	testSessionToken = "session-token"
 
 	// Additional shared test constants (extracted for goconst)
 	testOidcPrefix                  = "oidc:"
