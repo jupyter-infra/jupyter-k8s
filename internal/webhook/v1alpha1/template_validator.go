@@ -121,13 +121,20 @@ func (tv *TemplateValidator) ValidateCreateWorkspace(ctx context.Context, worksp
 		}
 	}
 
-	// Validate secondary storage volumes
-	if violation := validateSecondaryStorages(workspace.Spec.Volumes, template); violation != nil {
-		violations = append(violations, *violation)
-	}
+	// Resolve the template's identity templates for the workspace's owner and namespace: the security
+	// contexts below, and the default volumes' subPaths here.
+	identity, identityViolations := tv.resolveIdentity(ctx, workspace, template)
 
-	// Validate volumes against the template's default volumes when the template locks them
-	violations = append(violations, validateLockedVolumes(workspace, template)...)
+	// Validate secondary storage volumes, and volumes against the template's default volumes when the
+	// template locks them, both against the default volumes as resolved for the workspace. A template
+	// with subPath templates that do not resolve has no default volumes to compare with: the identity
+	// violations reject the workspace.
+	if defaults, ok := resolvedDefaultVolumes(template, identity); ok {
+		if violation := validateSecondaryStoragesAgainst(workspace.Spec.Volumes, template, defaults); violation != nil {
+			violations = append(violations, *violation)
+		}
+		violations = append(violations, validateLockedVolumesAgainst(workspace, template, defaults)...)
+	}
 
 	// Validate shared memory against the template's override policy, for the operator's volume and for
 	// any volume the workspace mounts at /dev/shm itself
@@ -140,7 +147,7 @@ func (tv *TemplateValidator) ValidateCreateWorkspace(ctx context.Context, worksp
 
 	// Validate access type, ownership type and security contexts against the template's pins
 	violations = append(violations, validatePinnedSharingTypes(workspace, template)...)
-	if identity, identityViolations := tv.resolveIdentity(ctx, workspace, template); identity != nil {
+	if identity != nil {
 		violations = append(violations, validatePinnedSecurityContextsAgainst(workspace, template, identity.Pod, identity.Container)...)
 		violations = append(violations, validateIdentity(workspace, identity)...)
 	} else if len(identityViolations) > 0 {
@@ -238,6 +245,20 @@ func (tv *TemplateValidator) ValidateUpdateWorkspace(ctx context.Context, oldWor
 	// This includes cases where stopping + other changes occur simultaneously
 	workspacelog.Info("Spec changed, validating entire workspace against template", "workspace", newWorkspace.Name)
 	return tv.ValidateCreateWorkspace(ctx, newWorkspace)
+}
+
+// resolvedDefaultVolumes returns the template's default volumes as resolved for a workspace; false
+// when their subPaths hold templates and identity is nil, unresolved.
+func resolvedDefaultVolumes(
+	template *workspacev1alpha1.WorkspaceTemplate, identity *posixidentity.Identity,
+) ([]workspacev1alpha1.VolumeSpec, bool) {
+	if !template.Spec.HasVolumeTemplates() {
+		return templateDefaultVolumes(template), true
+	}
+	if identity == nil {
+		return nil, false
+	}
+	return identity.Volumes, true
 }
 
 // formatViolations formats template violations into a readable error message

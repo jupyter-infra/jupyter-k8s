@@ -383,3 +383,17 @@ func WaitForResourceToNotExist(
 		}
 	}).WithTimeout(timeout).WithPolling(polling).Should(gomega.Succeed())
 }
+
+// waitForWorkspaceWebhook waits until the workspace admission webhooks serve requests, with a
+// server-side dry run that calls them without creating anything. A controller restart (helm upgrade)
+// reports the rollout done before the webhook service routes to the new pod reliably, so a request
+// sent right away can time out.
+func waitForWorkspaceWebhook() {
+	ginkgo.GinkgoHelper()
+	path := BuildTestResourcePath("webhook-readiness-test", "webhook", "")
+	gomega.Eventually(func(g gomega.Gomega) {
+		cmd := exec.Command("kubectl", "apply", "--dry-run=server", "-f", path)
+		_, err := utils.Run(cmd)
+		g.Expect(err).NotTo(gomega.HaveOccurred(), "Webhook should be ready to accept requests")
+	}).WithTimeout(2 * time.Minute).WithPolling(2 * time.Second).Should(gomega.Succeed())
+}

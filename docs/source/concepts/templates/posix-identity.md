@@ -34,6 +34,7 @@ Beside Go templates, a literal must lie outside the **Jupyter K8s** ranges and t
 ### Rules
 
 - A template that uses a Go template in an identity field must also set `runAsNonRoot: true` and `supplementalGroupsPolicy: Strict` in `defaultPodSecurityContext`, so no workspace runs as root and the image's `/etc/group` cannot add groups. **Jupyter K8s** rejects the template otherwise, and holds its workspaces to both values.
+- Go templates may only output the inputs above, and branch with `{{ if }}`/`{{ else }}` on conditions that compare the inputs to literals (`eq`, `ne`, `lt`, `le`, `gt`, `ge`, `and`, `or`, `not`). They render to at most 4096 characters. **Jupyter K8s** rejects anything else, such as `range`, variables or `printf`, so every render stays bounded.
 - A workspace's identity fields, in `spec.podSecurityContext` and `spec.containerSecurityContext`, must equal the values its template resolves, whatever `podSecurityContextOverrides` and `containerSecurityContextOverrides` allow: users never pick a uid or a group. A field the template leaves unset must stay unset, and the container may not set `runAsNonRoot: false`. As for every default, a workspace that sets a security context gets nothing merged into it: it sets the identity fields itself, to the resolved values, or leaves the context unset.
 - Templates are the administrator's responsibility: **Jupyter K8s** does not check that a template using `{{ .User.Uid }}` also pins `OwnerOnly`, locks the security contexts and keeps `allowCustomInitContainers: false`.
 
@@ -115,6 +116,10 @@ For a user with uid `2047113` in a namespace labelled `workspace.jupyter.org/pos
 | `supplementalGroups` | `2130706500`, `2147000123` | unset |
 
 A workspace moves between the two by changing its `templateRef`. Clear its `spec.podSecurityContext` and `spec.containerSecurityContext` in the same update, so the new template's values apply.
+
+### Shared volumes
+
+Identity templates also apply to the `subPath` of a template's `defaultVolumes`, to mount a directory per user or per namespace of a shared claim. See [Per-user storage](../../dive-deeper/workspace-storage/per-user.md) and [Per-namespace storage](../../dive-deeper/workspace-storage/per-namespace.md).
 
 ### User names in the image
 

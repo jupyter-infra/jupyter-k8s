@@ -7,6 +7,7 @@ package posixidentity
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -71,7 +72,10 @@ func TestValidateTemplates(t *testing.T) {
 	if err := ValidateTemplates(valid); err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{"{{ .User.Name }}", "{{ .Workspace.Name }}", "{{ .User.Uid", "abc", "{{ .User.Uid }}-1", ""} {
+	for _, text := range []string{
+		"{{ .User.Name }}", "{{ .Workspace.Name }}", "{{ .User.Uid", "abc", "{{ .User.Uid }}-1", "",
+		"{{ range 1000000000000 }}{{ end }}5", `{{ with 1 }}{{ range 3 }}{{ end }}{{ else }}{{ end }}5`,
+	} {
 		spec := &workspacev1alpha1.WorkspaceTemplateSpec{
 			DefaultPodSecurityContext: hardened(&workspacev1alpha1.TemplatedPodSecurityContext{RunAsUser: tpl(text)}),
 		}
@@ -137,5 +141,82 @@ func TestReferencesUser(t *testing.T) {
 	}}
 	if !ReferencesUser(container) {
 		t.Error("a container default referencing .User counts")
+	}
+}
+
+// volumeSpec returns a hardened template whose only identity template is a default volume's subPath.
+func volumeSpec(subPaths ...string) *workspacev1alpha1.WorkspaceTemplateSpec {
+	spec := &workspacev1alpha1.WorkspaceTemplateSpec{
+		DefaultPodSecurityContext: hardened(&workspacev1alpha1.TemplatedPodSecurityContext{}),
+	}
+	for i, subPath := range subPaths {
+		spec.DefaultVolumes = append(spec.DefaultVolumes, workspacev1alpha1.TemplateVolumeSpec{
+			Name: "vol-" + strconv.Itoa(i), MountPath: "/mnt/" + strconv.Itoa(i), PersistentVolumeClaimName: "team-fs", SubPath: subPath,
+		})
+	}
+	return spec
+}
+
+func TestResolveVolumeSubPaths(t *testing.T) {
+	ctx := context.Background()
+	c := newFakeClient(t)
+	r := NewResolver(NewAllocator(c, c), c)
+	spec := volumeSpec("users/"+tplUserUID, "shared")
+	identity, err := r.Resolve(ctx, spec, alice, "team-a", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity.UID == 0 {
+		t.Fatal("a subPath referencing .User allocates the owner's uid")
+	}
+	want := "users/" + strconv.FormatInt(identity.UID, 10)
+	if got := identity.Volumes[0].SubPath; got != want {
+		t.Errorf("subPath = %q, want %q", got, want)
+	}
+	if got := identity.Volumes[1].SubPath; got != "shared" {
+		t.Errorf("a literal subPath is kept: %q", got)
+	}
+	if spec.DefaultVolumes[0].SubPath != "users/"+tplUserUID {
+		t.Error("resolution must not modify the template")
+	}
+}
+
+func TestVolumeSubPathTemplates(t *testing.T) {
+	if err := ValidateTemplates(volumeSpec("users/"+tplUserUID, "teams/"+tplNamespaceGID+"/"+tplUserGID,
+		`teams/{{ if and (gt .Namespace.Gid 0) (not (eq .User.Uid 1)) }}{{ .User.Uid }}{{ else if true }}x{{ end }}{{/* c */}}`,
+	)); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{
+		"users/{{ .User.Name }}", "users/{{ .User.Uid", tplUserUID + "/..", `{{ "/etc" }}`, `{{ "a//b" }}`,
+		`{{ "{{" }}x`, "users/{{ if false }}x{{ end }}",
+		// unbounded renders
+		"users/{{ range 50000000 }}aaaaaaaaaaaaaaaaaaaa{{ end }}",
+		"{{ range 1000000000000 }}{{ end }}5",
+		`users/{{ if true }}{{ range 3 }}a{{ end }}{{ end }}`,
+		`{{ define "a" }}x{{ end }}{{ define "b" }}{{ template "a" }}{{ template "a" }}{{ end }}{{ template "b" }}`,
+		`users/{{ printf "%0999999d" 1 }}{{ printf "%0999999d" 1 }}`,
+		`{{ $a := "aaaa" }}{{ $a = print $a $a }}{{ $a = print $a $a }}x`,
+		`users/{{ print (printf "%0999999d" 1) (printf "%0999999d" 1) }}`,
+		`users/{{ define "a" }}x{{ end }}`,
+		// inputs other than the three fields
+		"users/{{ .User }}", "users/{{ . }}", `users/{{ printf "%v" .Namespace }}`, "users/{{ $.User.Uid }}",
+		"users/{{ with .User }}{{ .Uid }}{{ end }}", "users/{{ .User.Uid | print }}",
+		`users/{{ if print .User }}x{{ end }}`, `users/{{ if eq .User 1 }}x{{ end }}`,
+	} {
+		if err := ValidateTemplates(volumeSpec(text)); err == nil {
+			t.Errorf("%q: want an error", text)
+		}
+	}
+	unhardened := volumeSpec("users/" + tplUserUID)
+	unhardened.DefaultPodSecurityContext = nil
+	if err := ValidateTemplates(unhardened); err == nil {
+		t.Error("a template with subPath templates must set runAsNonRoot and Strict")
+	}
+	if !ReferencesUser(volumeSpec("users/" + tplUserUID)) {
+		t.Error("a subPath referencing .User counts")
+	}
+	if ReferencesUser(volumeSpec("teams/" + tplNamespaceGID)) {
+		t.Error("a subPath referencing .Namespace only does not count")
 	}
 }

@@ -1,0 +1,20 @@
+# A shared workspace adding the users' volume: the shared template allows no volume beyond its own.
+apiVersion: workspace.jupyter.org/v1alpha1
+kind: Workspace
+metadata:
+  name: alice-shared-with-private
+  namespace: posix-udir-team
+spec:
+  displayName: "alice-shared-with-private"
+  desiredStatus: Running
+  templateRef:
+    name: posix-udir-shared-template
+  volumes:
+    - name: shared
+      persistentVolumeClaimName: posix-udir-fs
+      mountPath: /home/jovyan/shared
+      subPath: namespaces/posix-udir-team
+    - name: private
+      persistentVolumeClaimName: posix-udir-fs
+      mountPath: /home/jovyan/private
+      subPath: users

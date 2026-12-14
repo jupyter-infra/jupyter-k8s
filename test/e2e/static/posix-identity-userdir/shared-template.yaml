@@ -1,0 +1,43 @@
+# Shared template: runs workspaces as the team, and mounts the team's directory only: a shared workspace
+# reaches no user's private directory.
+apiVersion: workspace.jupyter.org/v1alpha1
+kind: WorkspaceTemplate
+metadata:
+  name: posix-udir-shared-template
+  namespace: posix-udir-team
+spec:
+  displayName: "POSIX User Directory Shared Template"
+  defaultImage: jk8s-application-jupyter-uv:latest
+  defaultAccessType: Public
+  allowCustomAccessType: false
+  defaultPodSecurityContext:
+    runAsNonRoot: true
+    supplementalGroupsPolicy: Strict
+    runAsUser: "{{ .Namespace.Gid }}"
+    runAsGroup: "{{ .Namespace.Gid }}"
+  podSecurityContextOverrides:
+    allow: false
+  containerSecurityContextOverrides:
+    allow: false
+  defaultVolumes:
+    - name: shared
+      persistentVolumeClaimName: posix-udir-fs
+      mountPath: /home/jovyan/shared
+      subPath: namespaces/posix-udir-team
+  volumeOverrides:
+    allow: false
+  allowSecondaryStorages: false
+  allowCustomInitContainers: false
+  primaryStorage:
+    defaultSize: 1Gi
+    defaultMountPath: /home/jovyan
+  baseEnv:
+    - name: HOME
+      value: /home/jovyan
+  defaultResources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

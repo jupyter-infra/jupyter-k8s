@@ -1,0 +1,16 @@
+# A workspace without a template setting a subPath template itself: only a template's defaultVolumes may
+# hold one, so the CRD schema rejects it rather than mount a directory of that literal name.
+apiVersion: workspace.jupyter.org/v1alpha1
+kind: Workspace
+metadata:
+  name: bob-templated-subpath
+  namespace: posix-udir-team
+spec:
+  displayName: "bob-templated-subpath"
+  desiredStatus: Running
+  image: jk8s-application-jupyter-uv:latest
+  volumes:
+    - name: private
+      persistentVolumeClaimName: posix-udir-fs
+      mountPath: /home/jovyan/private
+      subPath: "users/{{ .User.Uid }}"

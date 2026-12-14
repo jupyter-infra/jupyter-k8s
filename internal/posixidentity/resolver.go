@@ -8,10 +8,12 @@ package posixidentity
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"text/template"
+	"text/template/parse"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -28,6 +30,9 @@ type Identity struct {
 	// Container is the template's defaultContainerSecurityContext with every identity field resolved;
 	// nil if the template has none
 	Container *corev1.SecurityContext
+	// Volumes is the template's defaultVolumes as workspace volumes, every subPath template resolved;
+	// nil if the template has none
+	Volumes []workspacev1alpha1.VolumeSpec
 	// UID is the owner's PosixIdentity uid when a template references .User, 0 otherwise
 	UID int64
 }
@@ -49,7 +54,8 @@ func NewResolver(allocator *Allocator, reader client.Reader) *Resolver {
 // owner's uid on first use (or only peeks at it when dryRun), one referencing .Namespace reads the
 // namespace's gid label. Every value rendered from a template must be the owner's uid or a valid group
 // id outside the operator ranges, and every integer the template sets beside them a valid id outside
-// the operator ranges (see CheckIntegerIDs).
+// the operator ranges (see CheckIntegerIDs). Every default volume subPath rendered from a template must
+// be a relative path without empty or '..' segments.
 func (r *Resolver) Resolve(
 	ctx context.Context, spec *workspacev1alpha1.WorkspaceTemplateSpec, owner, namespace string, dryRun bool,
 ) (*Identity, error) {
@@ -81,6 +87,9 @@ func (r *Resolver) Resolve(
 	}
 	if identity.Container, err = spec.DefaultContainerSecurityContext.Resolve(resolver); err != nil {
 		return nil, fmt.Errorf("defaultContainerSecurityContext.%w", err)
+	}
+	if identity.Volumes, err = resolveVolumes(spec.DefaultVolumes, inputs); err != nil {
+		return nil, err
 	}
 	if inputs.User.identity != nil {
 		if identity.UID, err = UIDOf(inputs.User.identity); err != nil {
@@ -120,7 +129,8 @@ func RequireHardening(spec *workspacev1alpha1.WorkspaceTemplateSpec) error {
 }
 
 // ValidateTemplates checks a WorkspaceTemplate's identity templates at the template author's write:
-// each parses, references only .User.Uid, .User.Gid and .Namespace.Gid, and renders to an integer.
+// each parses, references only .User.Uid, .User.Gid and .Namespace.Gid, and renders to an integer, or
+// for a default volume subPath, to a relative path without empty or '..' segments.
 // A template without identity templates is not checked: its integers keep their meaning from before
 // identity templates existed.
 func ValidateTemplates(spec *workspacev1alpha1.WorkspaceTemplateSpec) error {
@@ -139,6 +149,9 @@ func ValidateTemplates(spec *workspacev1alpha1.WorkspaceTemplateSpec) error {
 	}
 	if _, err := spec.DefaultContainerSecurityContext.Resolve(check); err != nil {
 		return fmt.Errorf("defaultContainerSecurityContext.%w", err)
+	}
+	if _, err := resolveVolumes(spec.DefaultVolumes, sample); err != nil {
+		return err
 	}
 	return RequireHardening(spec)
 }
@@ -163,6 +176,14 @@ func ReferencesUser(spec *workspacev1alpha1.WorkspaceTemplateSpec) bool {
 	}
 	_, _ = spec.DefaultPodSecurityContext.Resolve(probe)
 	_, _ = spec.DefaultContainerSecurityContext.Resolve(probe)
+	for _, volume := range spec.DefaultVolumes {
+		if !workspacev1alpha1.IsSubPathTemplate(volume.SubPath) {
+			continue
+		}
+		if _, err := renderText(volume.Name, volume.SubPath, inputs); err != nil {
+			references = true
+		}
+	}
 	return references || inputs.User.read
 }
 
@@ -180,19 +201,194 @@ func checkIntegerID(field string, value int32) (int64, error) {
 
 // render executes one identity template, which must render to a decimal integer.
 func render(field, text string, data any) (int64, error) {
-	tmpl, err := template.New(field).Option("missingkey=error").Parse(text)
+	out, err := renderText(field, text, data)
 	if err != nil {
-		return 0, fmt.Errorf("%s: invalid template %q: %w", field, text, err)
+		return 0, err
 	}
-	var out bytes.Buffer
-	if err := tmpl.Execute(&out, data); err != nil {
-		return 0, fmt.Errorf("%s: %w", field, err)
-	}
-	value, err := strconv.ParseInt(strings.TrimSpace(out.String()), 10, 64)
+	value, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("%s: template %q renders to %q, not an integer", field, text, out.String())
+		return 0, fmt.Errorf("%s: template %q renders to %q, not an integer", field, text, out)
 	}
 	return value, nil
+}
+
+// renderText executes one identity template. Templates are admin-written, but a render runs in the
+// admission webhooks on every workspace write, so one that spins or grows without bound would stall or
+// OOMKill the controller and, with failurePolicy Fail, block every workspace write in the cluster.
+// renderText accepts only the constructs of checkAllowed, and caps the output.
+func renderText(field, text string, data any) (string, error) {
+	tmpl, err := template.New(field).Option("missingkey=error").Parse(text)
+	if err != nil {
+		return "", fmt.Errorf("%s: invalid template %q: %w", field, text, err)
+	}
+	if len(tmpl.Templates()) > 1 {
+		return "", fmt.Errorf("%s: invalid template %q: must not define templates", field, text)
+	}
+	if err := checkAllowed(tmpl.Root); err != nil {
+		return "", fmt.Errorf("%s: invalid template %q: %w", field, text, err)
+	}
+	out := boundedWriter{max: maxRenderLength}
+	if err := tmpl.Execute(&out, data); err != nil {
+		return "", fmt.Errorf("%s: %w", field, err)
+	}
+	return out.String(), nil
+}
+
+// maxRenderLength caps a render's output: the longest field an identity template fills is a subPath.
+const maxRenderLength = maxSubPathLength
+
+// inputFields are the template inputs, the only values an action may output.
+var inputFields = map[string]bool{"User.Uid": true, "User.Gid": true, "Namespace.Gid": true}
+
+// conditionFuncs are the functions a condition may call: comparisons and boolean operators, which
+// run in time linear in their arguments and return a boolean.
+var conditionFuncs = map[string]bool{
+	"eq": true, "ne": true, "lt": true, "le": true, "gt": true, "ge": true, "and": true, "or": true, "not": true,
+}
+
+// checkAllowed accepts an allowlist of template constructs: text, actions outputting one input field,
+// and if/else branches on conditions over input fields and literals. Anything else could make a
+// render unbounded, and Execute takes no context, so the render would outlive the webhook timeout:
+// range loops (over an integer too, since Go 1.22), template calls nest into an exponential number of
+// executions, and variables double a string at each assignment without writing any output. Printing
+// anything other than an input field (.User, ., a function's result) is also rejected: it would
+// expose the inputs' internals, the owner's name included.
+func checkAllowed(node parse.Node) error {
+	switch n := node.(type) {
+	case *parse.ListNode:
+		if n == nil {
+			return nil
+		}
+		for _, child := range n.Nodes {
+			if err := checkAllowed(child); err != nil {
+				return err
+			}
+		}
+		return nil
+	case *parse.TextNode, *parse.CommentNode:
+		return nil
+	case *parse.ActionNode:
+		if !isInputPipe(n.Pipe) {
+			return fmt.Errorf("%s: an action may only output .User.Uid, .User.Gid or .Namespace.Gid", n)
+		}
+		return nil
+	case *parse.IfNode:
+		if err := checkCondition(n.Pipe); err != nil {
+			return err
+		}
+		if err := checkAllowed(n.List); err != nil {
+			return err
+		}
+		return checkAllowed(n.ElseList)
+	default:
+		return fmt.Errorf("%s: only text, input fields and if/else are allowed", node)
+	}
+}
+
+// isInputPipe reports whether a pipeline is a single input field, without variables.
+func isInputPipe(pipe *parse.PipeNode) bool {
+	if pipe == nil || len(pipe.Decl) > 0 || len(pipe.Cmds) != 1 || len(pipe.Cmds[0].Args) != 1 {
+		return false
+	}
+	field, ok := pipe.Cmds[0].Args[0].(*parse.FieldNode)
+	return ok && inputFields[strings.Join(field.Ident, ".")]
+}
+
+// checkCondition accepts a condition: an input field, a literal, or a call of a condition function on
+// input fields, literals and parenthesized conditions, without variables.
+func checkCondition(pipe *parse.PipeNode) error {
+	if pipe == nil || len(pipe.Decl) > 0 || len(pipe.Cmds) != 1 {
+		return fmt.Errorf("%s: a condition must be one expression, without variables or pipes", pipe)
+	}
+	args := pipe.Cmds[0].Args
+	if len(args) == 1 {
+		return checkOperand(args[0])
+	}
+	name, ok := args[0].(*parse.IdentifierNode)
+	if !ok || !conditionFuncs[name.Ident] {
+		return fmt.Errorf("%s: a condition may only call eq, ne, lt, le, gt, ge, and, or, not", pipe)
+	}
+	for _, arg := range args[1:] {
+		if err := checkOperand(arg); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkOperand(node parse.Node) error {
+	switch n := node.(type) {
+	case *parse.BoolNode, *parse.NumberNode, *parse.StringNode:
+		return nil
+	case *parse.FieldNode:
+		if inputFields[strings.Join(n.Ident, ".")] {
+			return nil
+		}
+	case *parse.PipeNode:
+		return checkCondition(n)
+	}
+	return fmt.Errorf("%s: a condition may only use .User.Uid, .User.Gid, .Namespace.Gid and literals", node)
+}
+
+// boundedWriter fails a render that outgrows the longest field it may fill.
+type boundedWriter struct {
+	bytes.Buffer
+	max int
+}
+
+func (w *boundedWriter) Write(p []byte) (int, error) {
+	if w.Len()+len(p) > w.max {
+		return 0, fmt.Errorf("renders to more than %d characters", w.max)
+	}
+	return w.Buffer.Write(p)
+}
+
+// resolveVolumes returns the workspace volumes of a template's default volumes, every subPath template
+// rendered, or nil for none. A
+// rendered subPath must pass the checks the CRD applies to a literal one, which the template text does
+// not tell: "{{ .User.Uid }}/.." passes the CRD pattern and renders to a path out of the user's directory.
+func resolveVolumes(volumes []workspacev1alpha1.TemplateVolumeSpec, data any) ([]workspacev1alpha1.VolumeSpec, error) {
+	if len(volumes) == 0 {
+		return nil, nil
+	}
+	out := make([]workspacev1alpha1.VolumeSpec, len(volumes))
+	for i := range volumes {
+		out[i] = volumes[i].VolumeSpec()
+		if !workspacev1alpha1.IsSubPathTemplate(out[i].SubPath) {
+			continue
+		}
+		field := fmt.Sprintf("defaultVolumes[%s].subPath", out[i].Name)
+		subPath, err := renderText(field, out[i].SubPath, data)
+		if err != nil {
+			return nil, err
+		}
+		if err := CheckSubPath(subPath); err != nil {
+			return nil, fmt.Errorf("%s: template %q renders to %q: %w", field, out[i].SubPath, subPath, err)
+		}
+		out[i].SubPath = subPath
+	}
+	return out, nil
+}
+
+// maxSubPathLength is the CRD's maxLength of a volume subPath.
+const maxSubPathLength = 4096
+
+// CheckSubPath checks a volume subPath as the CRD pattern does: relative, without empty or '..'
+// segments, and no longer than the CRD allows. It also rejects a template action, so that a resolved
+// subPath never holds one.
+func CheckSubPath(subPath string) error {
+	if subPath == "" || len(subPath) > maxSubPathLength {
+		return fmt.Errorf("must be 1 to %d characters", maxSubPathLength)
+	}
+	if workspacev1alpha1.IsSubPathTemplate(subPath) {
+		return errors.New("must not hold a template action")
+	}
+	for _, segment := range strings.Split(subPath, "/") {
+		if segment == "" || segment == ".." {
+			return errors.New("must be relative, without empty or '..' segments")
+		}
+	}
+	return nil
 }
 
 // Static inputs: typed structs, so an unknown field such as {{ .User.Name }} fails to render.

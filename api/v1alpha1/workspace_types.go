@@ -37,9 +37,11 @@ type VolumeSpec struct {
 	// through the container's volumeMount.subPath. It must be relative, without empty or '..' segments,
 	// and must already exist on the volume: otherwise the kubelet creates it as root, which fails or
 	// yields a root-owned directory on NFS or Lustre file systems that squash root.
+	// It may not contain two opening braces in a row, which open an identity template in a template's
+	// defaultVolumes: the workspace gets the path the template resolves.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=4096
-	// +kubebuilder:validation:Pattern=`^(\.|\.\.[^/]+|\.[^/.][^/]*|[^/.][^/]*)(/(\.|\.\.[^/]+|\.[^/.][^/]*|[^/.][^/]*))*$`
+	// +kubebuilder:validation:Pattern=`^(\.|\.\.([^/{](\{?[^/{])*\{?|\{([^/{](\{?[^/{])*\{?)?)|\.([^/.{](\{?[^/{])*\{?|\{([^/{](\{?[^/{])*\{?)?)|([^/.{](\{?[^/{])*\{?|\{([^/{](\{?[^/{])*\{?)?))(/(\.|\.\.([^/{](\{?[^/{])*\{?|\{([^/{](\{?[^/{])*\{?)?)|\.([^/.{](\{?[^/{])*\{?|\{([^/{](\{?[^/{])*\{?)?)|([^/.{](\{?[^/{])*\{?|\{([^/{](\{?[^/{])*\{?)?)))*$`
 	// +optional
 	SubPath string `json:"subPath,omitempty"`
 

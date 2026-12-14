@@ -49,7 +49,7 @@ func userVolume() workspacev1alpha1.VolumeSpec {
 func volumeTemplate(name, namespace string, policy *workspacev1alpha1.VolumeOverridePolicy, volumes ...workspacev1alpha1.VolumeSpec) *workspacev1alpha1.WorkspaceTemplate {
 	return &workspacev1alpha1.WorkspaceTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
-		Spec:       workspacev1alpha1.WorkspaceTemplateSpec{DefaultVolumes: volumes, VolumeOverrides: policy},
+		Spec:       workspacev1alpha1.WorkspaceTemplateSpec{DefaultVolumes: templateVolumes(volumes...), VolumeOverrides: policy},
 	}
 }
 
@@ -117,7 +117,7 @@ var _ = Describe("VolumeValidator", func() {
 		It("compares emptyDir size limits semantically", func() {
 			oneGi := resource.MustParse("1Gi")
 			sameSize := resource.MustParse("1024Mi")
-			template.Spec.DefaultVolumes = []workspacev1alpha1.VolumeSpec{{Name: "cache", MountPath: "/cache", EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &oneGi}}}
+			template.Spec.DefaultVolumes = []workspacev1alpha1.TemplateVolumeSpec{{Name: "cache", MountPath: "/cache", EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &oneGi}}}
 			ws := volumeWorkspace(testVolLockedTpl, workspacev1alpha1.VolumeSpec{Name: "cache", MountPath: "/cache", EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &sameSize}})
 			Expect(validateLockedVolumes(ws, template)).To(BeEmpty())
 		})
@@ -188,3 +188,12 @@ var _ = Describe("VolumeValidator", func() {
 		})
 	})
 })
+
+// templateVolumes returns workspace volumes as a template's default volumes.
+func templateVolumes(volumes ...workspacev1alpha1.VolumeSpec) []workspacev1alpha1.TemplateVolumeSpec {
+	out := make([]workspacev1alpha1.TemplateVolumeSpec, len(volumes))
+	for i, v := range volumes {
+		out[i] = workspacev1alpha1.TemplateVolumeSpec(v)
+	}
+	return out
+}

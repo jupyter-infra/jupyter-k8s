@@ -1,0 +1,88 @@
+# Private template: runs workspaces as their owner, and mounts two directories of one file system shared by
+# every user of the namespace, as a deployer exposes a network file system (EFS, NFS) to a team:
+# - ~/private: the owner's own directory, users/<uid>, through a subPath template resolved at admission.
+#   The template's init container creates it as the owner, mode 0700, before the workspace starts, and
+#   fails the pod if the entry is not a directory of the owner. Only that init container mounts users/,
+#   which the deployer scaffolds 1733 (see admin.yaml): each uid creates and enters its own entry, but
+#   neither lists users/ nor removes another's.
+# - ~/shared: the team's directory, where every teammate reads and writes.
+# Both volumes are locked, with no other volume and no custom init container, so that no workspace mounts
+# the file system any other way.
+apiVersion: workspace.jupyter.org/v1alpha1
+kind: WorkspaceTemplate
+metadata:
+  name: posix-udir-private-template
+  namespace: posix-udir-team
+spec:
+  displayName: "POSIX User Directory Private Template"
+  defaultImage: jk8s-application-jupyter-uv:latest
+  defaultAccessType: OwnerOnly
+  defaultOwnershipType: OwnerOnly
+  allowCustomAccessType: false
+  allowCustomOwnershipType: false
+  defaultPodSecurityContext:
+    runAsNonRoot: true
+    supplementalGroupsPolicy: Strict
+    runAsUser: "{{ .User.Uid }}"
+    runAsGroup: "{{ .User.Gid }}"
+    supplementalGroups: ["{{ .Namespace.Gid }}"]
+  podSecurityContextOverrides:
+    allow: false
+  containerSecurityContextOverrides:
+    allow: false
+  defaultVolumes:
+    - name: private
+      persistentVolumeClaimName: posix-udir-fs
+      mountPath: /home/jovyan/private
+      subPath: "users/{{ .User.Uid }}"
+    - name: shared
+      persistentVolumeClaimName: posix-udir-fs
+      mountPath: /home/jovyan/shared
+      subPath: namespaces/posix-udir-team
+  volumeOverrides:
+    allow: false
+  allowSecondaryStorages: false
+  allowCustomInitContainers: false
+  defaultInitContainers:
+    # Runs as the owner through the pod security context. mkdir sets the mode exactly; an existing entry
+    # must be the owner's own directory, not a symlink: in the sticky users/, no other uid can then
+    # replace it before the workspace container mounts it.
+    - name: private-dir
+      image: busybox:1.36
+      terminationMessagePolicy: FallbackToLogsOnError
+      command:
+        - sh
+        - -c
+        - |
+          uid=$(id -u)
+          d=/users/$uid
+          mkdir -m 0700 "$d" 2>/dev/null
+          if [ -L "$d" ] || [ ! -d "$d" ]; then
+            echo "$d is not a directory" >&2
+            exit 1
+          fi
+          owner=$(stat -c %u "$d")
+          if [ "$owner" != "$uid" ]; then
+            echo "$d belongs to uid $owner, not $uid" >&2
+            exit 1
+          fi
+          chmod 0700 "$d"
+      volumeMounts:
+        - name: private
+          mountPath: /users
+          subPath: users
+  # The test image's home is owned by uid 1000: give arbitrary-uid workspaces a writable home volume
+  # (local-path directories are world-writable) and point HOME at it.
+  primaryStorage:
+    defaultSize: 1Gi
+    defaultMountPath: /home/jovyan
+  baseEnv:
+    - name: HOME
+      value: /home/jovyan
+  defaultResources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

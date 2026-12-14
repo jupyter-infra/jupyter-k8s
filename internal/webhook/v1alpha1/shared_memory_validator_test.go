@@ -114,7 +114,7 @@ var _ = Describe("SharedMemoryValidator", func() {
 
 		It("rejects a locked policy whose default volumes mount /dev/shm", func() {
 			template := newTemplate(off(), locked())
-			template.Spec.DefaultVolumes = []workspacev1alpha1.VolumeSpec{{
+			template.Spec.DefaultVolumes = []workspacev1alpha1.TemplateVolumeSpec{{
 				Name: "shm", MountPath: "/dev/shm/", EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory},
 			}}
 			err := validateTemplateSharedMemoryConsistency(template)

@@ -116,18 +116,24 @@ spec:
 
 ## Shared memory
 
-A template's `sharedMemoryOverrides` controls whether workspaces may change the `/dev/shm` setting that `defaultSharedMemory` gives them (`allow`). With `allow: false` a workspace must keep the template's setting. Volumes that an access strategy or integration template mounts at `/dev/shm` are not subject to template bounds and take precedence over the operator's volume. See [Storage](../workspaces/storage.md#shared-memory).
+A template's `sharedMemoryOverrides` controls whether workspaces may change the `/dev/shm` setting that `defaultSharedMemory` gives them (`allow`). With `allow: false` a workspace must keep the template's setting.
+
+```{note}
+Volumes that an access strategy or integration template mounts at `/dev/shm` are not subject to template bounds and take precedence over the volume of **Jupyter K8s**.
+```
+
+See [Shared memory](../../dive-deeper/workspace-storage/shared-memory.md).
 
 ## Volumes
 
-A template's `volumeOverrides` controls whether workspaces may drop or change the volumes that `defaultVolumes` gives them (`allow`). With `allow: false` a workspace must keep every default volume unchanged.
+A template's `volumeOverrides` controls whether workspaces may drop or change the volumes that `defaultVolumes` gives them (`allow`). With `allow: false` a workspace must keep every default volume unchanged, with `subPath` templates resolved for the workspace.
 
 To prevent workspace users from bypassing this lock:
 
 - set `allowSecondaryStorages: false`, since otherwise a workspace can add its own volume on a default volume's claim, for example without the `subPath`;
 - keep `allowCustomInitContainers: false`, since an init container mounts any pod volume at any `subPath`.
 
-See [Storage](../workspaces/storage.md#template-default-volumes).
+See [Locking shared volumes](../../dive-deeper/workspace-storage/index.md#locking-shared-volumes).
 
 ## Enforcement model
 
@@ -135,4 +141,6 @@ The **[workspace validating webhook](../../dive-deeper/webhooks/workspace-valida
 
 Said another way, template changes do not trigger proactive re-validation of running workspaces.
 
-**Note:** it is **always** possible to stop a workspace, even if the `workspace.spec` no longer respects the latest bounds of the template it references.
+```{note}
+It is **always** possible to stop a workspace, even if the `workspace.spec` no longer respects the latest bounds of the template it references.
+```

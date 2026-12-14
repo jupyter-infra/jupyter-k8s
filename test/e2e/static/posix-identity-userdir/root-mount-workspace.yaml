@@ -1,0 +1,21 @@
+# Mounts users/ itself instead of the owner's directory, which would let bob create and reach other
+# users' entries: the template's lock rejects it.
+apiVersion: workspace.jupyter.org/v1alpha1
+kind: Workspace
+metadata:
+  name: bob-root-mount
+  namespace: posix-udir-team
+spec:
+  displayName: "bob-root-mount"
+  desiredStatus: Running
+  templateRef:
+    name: posix-udir-private-template
+  volumes:
+    - name: private
+      persistentVolumeClaimName: posix-udir-fs
+      mountPath: /home/jovyan/private
+      subPath: users
+    - name: shared
+      persistentVolumeClaimName: posix-udir-fs
+      mountPath: /home/jovyan/shared
+      subPath: namespaces/posix-udir-team
