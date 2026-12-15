@@ -30,6 +30,9 @@ jobs:
           go mod tidy
           make test
 
+      - name: Check CI workflows
+        run: make test-ci-workflows
+
       - name: Compute coverage
         id: cover
         env:
