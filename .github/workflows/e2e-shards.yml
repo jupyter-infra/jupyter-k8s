@@ -14,7 +14,7 @@ on:
         type: string
         default: source
       ref:
-        description: Git ref to test (empty tests the triggering ref)
+        description: Git ref to test (empty tests the triggering commit, github.sha)
         type: string
         default: ""
       focus:
@@ -36,22 +36,18 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
+      sha: ${{ steps.sha.outputs.sha }}
     steps:
       - name: Clone the code
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ inputs.ref || github.sha }}
 
-      - name: Setup Go
-        if: inputs.focus == ''
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
-      # Fails if a spec would run in no shard or in two, so the shards always add up to the whole suite
-      - name: Check that the shards run every spec exactly once
-        if: inputs.focus == ''
-        run: make check-e2e-shards
+      # A ref can move while the shards run (a new merge ref, a push to main): pin the commit, so every
+      # shard tests the code and the shards.json this job checked
+      - name: Resolve the commit to test
+        id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Plan the matrix
         id: plan
@@ -63,6 +59,30 @@ jobs:
           else
             echo "shards=$(hack/e2e-shards.sh matrix)" >> "$GITHUB_OUTPUT"
           fi
+
+  # Fails if a spec would run in no shard or in two, so the shards always add up to the whole suite.
+  # Runs beside the shards rather than before them; the caller's result fails if it fails.
+  coverage:
+    name: Check shard coverage
+    needs: plan
+    if: inputs.focus == ''
+    runs-on: ubuntu-latest
+    env:
+      # The Makefile defaults to Finch, which fetches Go modules directly instead of through the proxy
+      CONTAINER_TOOL: docker
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check that the shards run every spec exactly once
+        run: make check-e2e-shards
 
   e2e:
     name: E2E (${{ matrix.shard }})
@@ -85,7 +105,7 @@ jobs:
       - name: Clone the code
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ needs.plan.outputs.sha }}
 
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -116,16 +136,26 @@ jobs:
         run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
 
       # The cluster (Kind + cert-manager) and the images do not depend on each other: prepare both at once.
-      # The tests deploy the committed dist/chart, which verify-generated.yml keeps in sync with the sources.
+      # From source, the tests deploy the committed dist/chart, which verify-generated.yml keeps in sync
+      # with the sources; for staging, they deploy the staged chart.
       - name: Create the cluster and prepare the images
         run: |
           make setup-test-e2e > /tmp/setup-cluster.log 2>&1 &
           cluster_pid=$!
+          # Warms the build cache for the test step
+          go test -c -tags=e2e -o /dev/null ./test/e2e/ > /tmp/compile-e2e.log 2>&1 &
+          compile_pid=$!
 
           if [ "$STAGING" = "true" ]; then
             make pull-staging-images-e2e
           else
             make -j4 --output-sync=target build-images-e2e
+          fi
+
+          if ! wait "$compile_pid"; then
+            cat /tmp/compile-e2e.log
+            echo "::error::Compiling the e2e suite failed"
+            exit 1
           fi
 
           cluster_rc=0

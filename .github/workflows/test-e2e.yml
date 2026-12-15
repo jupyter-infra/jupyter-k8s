@@ -26,15 +26,17 @@ jobs:
     uses: ./.github/workflows/e2e-shards.yml
     with:
       artifacts: source
-      ref: ${{ inputs.ref || github.ref }}
+      ref: ${{ inputs.ref }}
       focus: ${{ inputs.focus }}
     permissions:
       contents: read # To checkout code
 
   # The required status check: passes only when every shard passed.
   # "Re-run failed jobs" re-runs the failed shards and then this job.
+  # A dispatch with a focus or another ref does not test the whole suite on this commit, so it reports
+  # under another name and cannot satisfy the required check.
   result:
-    name: E2E (Kind)
+    name: ${{ (inputs.focus != '' || inputs.ref != '') && 'E2E (Kind, focused or other ref)' || 'E2E (Kind)' }}
     needs: e2e
     if: always()
     runs-on: ubuntu-latest
