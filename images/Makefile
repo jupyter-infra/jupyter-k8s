@@ -87,7 +87,8 @@ push-all-aws: build-all
 # CLUSTER_NAME can be overridden from command line
 CLUSTER_NAME ?= $(DEV_KIND_CLUSTER)
 
-push-all-kind: build-all kind-load-all
+push-all-kind: build-all
+	$(MAKE) kind-load-all
 
 # Load already-built images into kind cluster
 kind-load-all:
