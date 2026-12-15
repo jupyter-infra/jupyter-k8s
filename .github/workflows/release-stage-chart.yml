@@ -45,7 +45,9 @@ jobs:
           sudo mv kubebuilder /usr/local/bin/
 
       - name: Install Helm
-        run: make install-helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v4.3.3
 
       - name: Generate chart
         run: make helm-generate
@@ -67,4 +69,4 @@ jobs:
         run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
 
       - name: Push chart to staging
-        run: helm push dist/${{ env.CHART_NAME }}-${{ inputs.chart_version }}.tgz oci://${{ env.STAGING_REGISTRY }}/charts/
+        run: helm push dist/${{ env.CHART_NAME }}-${{ inputs.chart_version }}.tgz oci://${{ env.STAGING_REGISTRY }}/charts
