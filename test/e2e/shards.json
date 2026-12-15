@@ -32,10 +32,7 @@
         "workspace_access_probe_test.go",
         "template_access_strategy_test.go",
         "workspace_integration_test.go",
-        "workspace_integration_admission_test.go",
-        "extension_api_test.go",
-        "authmiddleware_tls_test.go",
-        "workspace_connection_types_test.go"
+        "workspace_integration_admission_test.go"
       ]
     },
     {
@@ -52,6 +49,14 @@
       ]
     },
     {
+      "name": "scheduling",
+      "files": [
+        "workspace_gpu_test.go",
+        "workspace_scheduling_test.go",
+        "idle_shutdown_test.go"
+      ]
+    },
+    {
       "name": "identity",
       "catchAll": true,
       "files": [
@@ -62,9 +67,9 @@
         "posix_identity_admission_test.go",
         "posix_identity_userdir_test.go",
         "posix_identity_volume_test.go",
-        "workspace_gpu_test.go",
-        "workspace_scheduling_test.go",
-        "idle_shutdown_test.go",
+        "extension_api_test.go",
+        "authmiddleware_tls_test.go",
+        "workspace_connection_types_test.go",
         "e2e_test.go"
       ]
     }
