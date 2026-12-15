@@ -120,6 +120,10 @@ test: manifests generate fmt vet setup-envtest ## Run tests.
 	# Drop machine-generated files (zz_generated*) from the profile;
 	@awk 'NR==1 || $$0 !~ /zz_generated/' cover.out > cover.out.tmp && mv cover.out.tmp cover.out
 
+.PHONY: test-ci-workflows
+test-ci-workflows: ## Check invariants across the GitHub Actions workflows (e.g. aligned Helm versions).
+	go test ./test/ciworkflows/...
+
 # COVERAGE_THRESHOLD is the minimum acceptable aggregate statement coverage.
 # `make cover` prints the aggregate and fails if it drops below this value.
 # Raise it over time as coverage improves (ratchet).
