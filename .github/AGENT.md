@@ -24,14 +24,18 @@
 Kind cluster, in parallel. We aim to keep the total run time to ~20 min.
 
 - **Every spec runs exactly once.** A shard runs the files it lists; the `catchAll` shard skips every
-  file the other shards list, so it also runs unlisted files. The `Plan shards` job runs
-  `make check-e2e-shards`, a Ginkgo dry run that fails if a spec would run in no shard or in two.
+  file the other shards list, so it also runs unlisted files. The `Check shard coverage` job runs
+  `make check-e2e-shards` beside the shards, a Ginkgo dry run that fails if a spec would run in no
+  shard or in two; `E2E (Kind)` fails with it.
 - **Required check.** The `E2E (Kind)` job in `test-e2e.yml` passes only when every shard passed.
   It lives in the caller because jobs inside a reusable workflow get a prefixed check name.
 - **Flakes.** Shards don't cancel each other (`fail-fast: false`); use "Re-run failed jobs" to re-run
   only the failed shards, which re-runs `E2E (Kind)` too. A failed shard uploads its Kind logs as an artifact.
-- **Setup.** Each shard creates its cluster while it builds (or, for releases, pulls) the images, and
-  deploys the committed `dist/chart`, which `verify-generated.yml` keeps in sync with the sources.
+- **Setup.** Each shard creates its cluster while it builds (or, for releases, pulls) the images.
+  PR shards deploy the committed `dist/chart`, which `verify-generated.yml` keeps in sync with the
+  sources; release shards deploy the staged chart.
+- **One commit.** The `Plan shards` job resolves the commit to test, and every shard checks out that
+  commit, so a ref that moves mid-run cannot change the shards.
 - **Balance.** When a shard gets much slower than the others, move files between shards or add one;
   the matrix follows `shards.json`.
 
