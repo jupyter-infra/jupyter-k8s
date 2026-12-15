@@ -39,10 +39,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Install kubebuilder
-        run: |
-          curl -L -o kubebuilder "https://github.com/kubernetes-sigs/kubebuilder/releases/download/v4.13.1/kubebuilder_$(go env GOOS)_$(go env GOARCH)"
-          chmod +x kubebuilder
-          sudo mv kubebuilder /usr/local/bin/
+        run: make install-kubebuilder
 
       - name: Install Helm
         run: make install-helm

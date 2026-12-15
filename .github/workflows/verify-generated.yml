@@ -21,13 +21,9 @@ jobs:
 
       # kubebuilder is the one generation tool not auto-installed by the
       # Makefile (controller-gen, kustomize, crd-ref-docs and helm-docs are
-      # go-installed on demand). Keep the version in sync with the recipe in
-      # release-stage-chart.yml.
+      # go-installed on demand). The version is pinned in the Makefile.
       - name: Install kubebuilder
-        run: |
-          curl -L -o kubebuilder "https://github.com/kubernetes-sigs/kubebuilder/releases/download/v4.13.1/kubebuilder_$(go env GOOS)_$(go env GOARCH)"
-          chmod +x kubebuilder
-          sudo mv kubebuilder /usr/local/bin/
+        run: make install-kubebuilder
 
       - name: Install Helm
         run: make install-helm

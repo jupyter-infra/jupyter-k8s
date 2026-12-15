@@ -1,0 +1,168 @@
+name: "E2E: Shards"
+
+# Runs the e2e suite split into the shards of test/e2e/shards.json, one Kind cluster per shard, in parallel.
+# Called by test-e2e.yml (images built from source) and release-e2e.yml (staged release artifacts).
+# Callers set the permissions: contents: read, plus packages: read for staging.
+#
+# A failed shard can be retried on its own with "Re-run failed jobs".
+
+on:
+  workflow_call:
+    inputs:
+      artifacts:
+        description: '"source" builds the images from the checked-out code; "staging" pulls the staged release'
+        type: string
+        default: source
+      ref:
+        description: Git ref to test (empty tests the triggering ref)
+        type: string
+        default: ""
+      focus:
+        description: Ginkgo focus regex; when set, runs a single job with the focused specs instead of the shards
+        type: string
+        default: ""
+      version:
+        description: Staging image tag (staging only)
+        type: string
+        default: ""
+      chart_version:
+        description: Staging chart version without v prefix (staging only)
+        type: string
+        default: ""
+
+jobs:
+  plan:
+    name: Plan shards
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Setup Go
+        if: inputs.focus == ''
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # Fails if a spec would run in no shard or in two, so the shards always add up to the whole suite
+      - name: Check that the shards run every spec exactly once
+        if: inputs.focus == ''
+        run: make check-e2e-shards
+
+      - name: Plan the matrix
+        id: plan
+        env:
+          FOCUS: ${{ inputs.focus }}
+        run: |
+          if [ -n "$FOCUS" ]; then
+            echo 'shards=["focus"]' >> "$GITHUB_OUTPUT"
+          else
+            echo "shards=$(hack/e2e-shards.sh matrix)" >> "$GITHUB_OUTPUT"
+          fi
+
+  e2e:
+    name: E2E (${{ matrix.shard }})
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      # Let every shard finish, so one failure does not hide others and only failed shards need a re-run
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    env:
+      CONTAINER_TOOL: docker
+      E2E_SHARD: ${{ matrix.shard != 'focus' && matrix.shard || '' }}
+      FOCUS: ${{ inputs.focus }}
+      STAGING: ${{ inputs.artifacts == 'staging' }}
+      STAGING_TAG: ${{ inputs.version }}
+      STAGING_CHART_VERSION: ${{ inputs.chart_version }}
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install the latest version of kind
+        run: |
+          curl -Lo ./kind https://kind.sigs.k8s.io/dl/latest/kind-linux-amd64
+          chmod +x ./kind
+          sudo mv ./kind /usr/local/bin/kind
+          kind version
+
+      - name: Install Helm
+        if: inputs.artifacts == 'staging'
+        run: make install-helm
+
+      - name: Login to GHCR
+        if: inputs.artifacts == 'staging'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Login Helm to GHCR
+        if: inputs.artifacts == 'staging'
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      # The cluster (Kind + cert-manager) and the images do not depend on each other: prepare both at once.
+      # The tests deploy the committed dist/chart, which verify-generated.yml keeps in sync with the sources.
+      - name: Create the cluster and prepare the images
+        run: |
+          make setup-test-e2e > /tmp/setup-cluster.log 2>&1 &
+          cluster_pid=$!
+
+          if [ "$STAGING" = "true" ]; then
+            make pull-staging-images-e2e
+          else
+            make -j4 --output-sync=target build-images-e2e
+          fi
+
+          cluster_rc=0
+          wait "$cluster_pid" || cluster_rc=$?
+          echo "::group::Cluster setup log"
+          cat /tmp/setup-cluster.log
+          echo "::endgroup::"
+          if [ "$cluster_rc" -ne 0 ]; then
+            echo "::error::Cluster setup failed (exit code $cluster_rc)"
+            exit "$cluster_rc"
+          fi
+
+      - name: Load the images into the cluster
+        run: |
+          if [ "$STAGING" = "true" ]; then
+            make kind-load-staging-images-e2e
+          else
+            make kind-load-images-e2e
+          fi
+
+      - name: Run the e2e tests
+        run: |
+          if [ "$STAGING" = "true" ]; then
+            make run-e2e-staging
+          else
+            make run-e2e
+          fi
+
+      - name: Export Kind logs
+        if: failure()
+        run: kind export logs /tmp/kind-logs --name jupyter-k8s-test-e2e || true
+
+      - name: Upload Kind logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kind-logs-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: /tmp/kind-logs
+          retention-days: 7
+          if-no-files-found: ignore
