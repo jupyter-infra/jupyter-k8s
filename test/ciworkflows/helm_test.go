@@ -23,10 +23,11 @@ const workflowsDir = "../../.github/workflows"
 const setupHelmAction = "azure/setup-helm@"
 
 // releaseChartWorkflows must each install Helm: they package, test and promote the same
-// chart artifact, so they must agree on the Helm version.
+// chart artifact, so they must agree on the Helm version. Release e2e (release-e2e.yml)
+// runs its tests through the reusable e2e-shards.yml, which installs Helm.
 var releaseChartWorkflows = []string{
 	"release-stage-chart.yml",
-	"release-e2e.yml",
+	"e2e-shards.yml",
 	"release-promote-chart.yml",
 }
 

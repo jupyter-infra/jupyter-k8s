@@ -121,7 +121,9 @@ jobs:
 
       - name: Install Helm
         if: inputs.artifacts == 'staging'
-        run: make install-helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v4.3.3
 
       - name: Login to GHCR
         if: inputs.artifacts == 'staging'
