@@ -317,7 +317,7 @@ func TestHandleBearerAuth_BearerTokenReview_SubPathClaim(t *testing.T) {
 	jwtHandler := &MockJWTHandler{
 		GenerateTokenFunc: func(_ string, _ []string, _ string, _ map[string][]string, path string, _ string, _ string) (string, error) {
 			assert.Equal(t, "/workspaces/default/myworkspace", path)
-			return "session-token", nil
+			return testSessionToken, nil
 		},
 	}
 	var cookieSet bool
@@ -415,13 +415,13 @@ func TestHandleBearerAuth_BearerTokenReview_Success(t *testing.T) {
 			assert.Equal(t, "/workspaces/default/myworkspace", path)
 			assert.Equal(t, testDomainValue, domain)
 			assert.Equal(t, jwt.TokenTypeSession, tokenType)
-			return "session-token", nil
+			return testSessionToken, nil
 		},
 	}
 	var cookieSet bool
 	cookieHandler := &MockCookieHandler{
 		SetCookieFunc: func(w http.ResponseWriter, token string, path string, domain string) {
-			assert.Equal(t, "session-token", token)
+			assert.Equal(t, testSessionToken, token)
 			assert.Equal(t, "/workspaces/default/myworkspace", path)
 			assert.Equal(t, testDomainValue, domain)
 			cookieSet = true

@@ -101,6 +101,13 @@ func (s *Server) handleBearerAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Same check as /verify: the token must have been issued for this host.
+	if reviewStatus.Domain != host {
+		s.logger.Warn("Domain mismatch", "token_domain", reviewStatus.Domain, "request_domain", host)
+		http.Error(w, "Domain not authorized", http.StatusForbidden)
+		return
+	}
+
 	user := reviewStatus.User.Username
 	uid := reviewStatus.User.UID
 	groups := reviewStatus.User.Groups

@@ -443,6 +443,7 @@ func CreateBearerTokenReviewResponse(
 		Status: &v1alpha1.BearerTokenReviewStatus{
 			Authenticated: authenticated,
 			Path:          path,
+			Domain:        testDomainValue,
 			User: v1alpha1.BearerTokenReviewUser{
 				Username: username,
 				UID:      uid,
