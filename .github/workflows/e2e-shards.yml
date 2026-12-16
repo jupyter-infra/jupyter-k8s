@@ -88,6 +88,7 @@ jobs:
     name: E2E (${{ matrix.shard }})
     needs: plan
     runs-on: ubuntu-latest
+    # Leaves Ginkgo's timeout (below) room to fire first, so a hung shard still prints its report
     timeout-minutes: 45
     strategy:
       # Let every shard finish, so one failure does not hide others and only failed shards need a re-run
@@ -97,6 +98,9 @@ jobs:
     env:
       CONTAINER_TOOL: docker
       E2E_SHARD: ${{ matrix.shard != 'focus' && matrix.shard || '' }}
+      # A shard's specs take ~15 min; time out well inside the job's 45 min, after ~7 min of setup.
+      # go test's timeout sits above Ginkgo's so Ginkgo reports and cleans up first.
+      E2E_GO_TEST_FLAGS: -v -timeout 33m -ginkgo.v -ginkgo.timeout 30m
       FOCUS: ${{ inputs.focus }}
       STAGING: ${{ inputs.artifacts == 'staging' }}
       STAGING_TAG: ${{ inputs.version }}
@@ -187,11 +191,11 @@ jobs:
           fi
 
       - name: Export Kind logs
-        if: failure()
+        if: failure() || cancelled()
         run: kind export logs /tmp/kind-logs --name jupyter-k8s-test-e2e || true
 
       - name: Upload Kind logs
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: kind-logs-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
