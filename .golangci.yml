@@ -45,6 +45,10 @@ linters:
           - dupl
           - lll
         path: internal/*
+      # Repeated literals keep test cases readable; constants for them add indirection, not safety
+      - linters:
+          - goconst
+        path: _test\.go
       # Upstream deprecations — kubebuilder scaffolding (scheme.Builder) and
       # old events API (GetEventRecorderFor). Tracked for a future migration.
       - linters:

@@ -3,8 +3,10 @@ FROM golang:1.27.2 AS builder
 ARG TARGETOS
 ARG TARGETARCH
 
-# Bypass Go proxy due to corporate network issues
-ENV GOPROXY=direct
+# Fetch modules through the Go module proxy, which is faster and more reliable than each module's origin.
+# Networks that block the proxy can build with --build-arg GOPROXY=direct (the Makefile does so for Finch).
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
 
 # Set working directory
 WORKDIR /workspace
@@ -14,7 +16,8 @@ COPY go.mod go.mod
 COPY go.sum go.sum
 
 # Download dependencies
-RUN go mod download
+# Retry to ride out transient upstream errors (e.g. a 502 from a module host)
+RUN for i in 1 2 3; do go mod download && exit 0; echo "go mod download failed (attempt $i), retrying..."; sleep 10; done; exit 1
 
 # Copy the source code (api, internal and cmd directories)
 COPY api/ api/
@@ -26,7 +29,7 @@ COPY cmd/ cmd/
 # was called. For example, if we call make docker-build in a local env which has the Apple Silicon M1 SO
 # the docker BUILDPLATFORM arg will be linux/arm64 when for Apple x86 it will be linux/amd64. Therefore,
 # by leaving it empty we can ensure that the container and binary shipped on it will have the same platform.
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o rotator ./cmd/rotator
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o rotator ./cmd/rotator
 
 # Use distroless as minimal base image to package the binary
 FROM gcr.io/distroless/static:nonroot

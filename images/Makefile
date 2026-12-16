@@ -88,6 +88,10 @@ push-all-aws: build-all
 CLUSTER_NAME ?= $(DEV_KIND_CLUSTER)
 
 push-all-kind: build-all
+	$(MAKE) kind-load-all
+
+# Load already-built images into kind cluster
+kind-load-all:
 	@echo "Loading images into kind cluster $(CLUSTER_NAME)..."
 	@mkdir -p /tmp/kind-images
 	for img in $(IMAGES); do \

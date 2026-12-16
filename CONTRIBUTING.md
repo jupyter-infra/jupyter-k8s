@@ -188,6 +188,24 @@ make test-e2e
 make test-e2e-focus FOCUS="Workspace Access Strategy"
 ```
 
+### Run one shard
+
+CI splits the suite into the shards of `test/e2e/shards.json` and runs them in parallel, one Kind
+cluster each. To run a single shard locally:
+
+```bash
+make test-e2e E2E_SHARD=storage
+```
+
+A shard runs the test files it lists, and the shard marked `catchAll` runs every file no other shard
+lists, so a new test file always runs. When you add a test file, list it in the shard of the same
+area, keeping the shards' run times close. After changing `shards.json`, check that the shards still
+run every spec exactly once:
+
+```bash
+make check-e2e-shards
+```
+
 ### Lint
 
 ```bash

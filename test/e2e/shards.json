@@ -1,0 +1,77 @@
+{
+  "_comment": "E2E shards: CI runs one Kind cluster per shard. Each shard runs the test files it lists; the shard marked catchAll also runs every test file no other shard lists, so a new file always runs. `hack/e2e-shards.sh check` verifies that the shards together run every spec exactly once. Keep shards within a few minutes of each other.",
+  "shards": [
+    {
+      "name": "storage",
+      "files": [
+        "workspace_storage_test.go"
+      ]
+    },
+    {
+      "name": "status",
+      "files": [
+        "workspace_status_test.go",
+        "workspace_namespace_scope_test.go"
+      ]
+    },
+    {
+      "name": "templates",
+      "files": [
+        "template_defaults_test.go",
+        "template_bounds_test.go",
+        "template_mutability_test.go",
+        "template_base_test.go",
+        "template_namespace_scope_test.go",
+        "template_enforce_idle_shutdown_test.go"
+      ]
+    },
+    {
+      "name": "access",
+      "files": [
+        "workspace_access_strategy_test.go",
+        "workspace_access_probe_test.go",
+        "template_access_strategy_test.go",
+        "workspace_integration_test.go",
+        "workspace_integration_admission_test.go"
+      ]
+    },
+    {
+      "name": "podspec",
+      "files": [
+        "workspace_shared_memory_test.go",
+        "workspace_env_test.go",
+        "workspace_initcontainer_test.go",
+        "workspace_sidecar_ports_test.go",
+        "workspace_drift_test.go",
+        "workspace_annotations_test.go",
+        "workspace_security_test.go",
+        "workspace_readiness_probes_test.go"
+      ]
+    },
+    {
+      "name": "scheduling",
+      "files": [
+        "workspace_gpu_test.go",
+        "workspace_scheduling_test.go",
+        "idle_shutdown_test.go"
+      ]
+    },
+    {
+      "name": "identity",
+      "catchAll": true,
+      "files": [
+        "workspace_ownership_test.go",
+        "webhook_owner_test.go",
+        "webhook_reserved_prefix_test.go",
+        "posix_identity_test.go",
+        "posix_identity_admission_test.go",
+        "posix_identity_userdir_test.go",
+        "posix_identity_volume_test.go",
+        "extension_api_test.go",
+        "authmiddleware_tls_test.go",
+        "workspace_connection_types_test.go",
+        "e2e_test.go"
+      ]
+    }
+  ]
+}

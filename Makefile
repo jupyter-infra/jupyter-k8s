@@ -20,6 +20,11 @@ CLOUD_PROVIDER :=
 # Kubernetes Secret size limit for Helm release metadata.
 TRAEFIK_CRD_CHART_VERSION ?= 1.15.0
 
+# Kubebuilder version — pinned because newer releases broke `make helm-generate`
+# through the helm/v2-alpha plugin (#381). The generated dist/chart is committed,
+# so bump this deliberately and regenerate.
+KUBEBUILDER_VERSION ?= v4.13.1
+
 # Use Finch as the container provider for Kind when using Finch
 # Update goproxy for cloud desktop compatibility
 ifeq ($(CONTAINER_TOOL),finch)
@@ -29,6 +34,8 @@ ifeq ($(CONTAINER_TOOL),finch)
   # Set BUILD_OPTS to '--network host' on cloud desktop (if /etc/os-release exists), otherwise empty
   # You might have to comment BUILD_OPTS out for devdesktop
   BUILD_OPTS := $(shell if [ -f /etc/os-release ]; then echo "--network host"; else echo ""; fi)
+  # The Dockerfiles default to the Go module proxy; keep fetching modules directly, as on the host
+  BUILD_OPTS += --build-arg GOPROXY=direct
 endif
 
 # Remote cluster configuration
@@ -186,11 +193,28 @@ setup-test-e2e: ## Set up a fresh Kind cluster for e2e tests (deletes existing c
 		echo "cert-manager is already installed, skipping installation"; \
 	fi
 
-.PHONY: test-e2e
 # go test's timeout sits above Ginkgo's so a run over budget ends with Ginkgo's report and cleanup, not a go test panic.
-test-e2e: setup-test-e2e manifests generate fmt vet helm-generate load-images-e2e ## Run the e2e tests. Expected an isolated environment using Kind.
-	KIND_CLUSTER=$(KIND_CLUSTER) CONTAINER_TOOL=$(CONTAINER_TOOL) go test -tags=e2e ./test/e2e/ -v -timeout 100m -ginkgo.v -ginkgo.timeout 90m
+E2E_GO_TEST_FLAGS ?= -v -timeout 100m -ginkgo.v -ginkgo.timeout 90m
+# E2E_SHARD runs one shard of test/e2e/shards.json instead of the whole suite (CI runs every shard in parallel).
+E2E_SHARD ?=
+# Optional Ginkgo focus regex, e.g. FOCUS="Workspace Access Strategy"
+FOCUS ?=
+E2E_RUN = KIND_CLUSTER=$(KIND_CLUSTER) CONTAINER_TOOL=$(CONTAINER_TOOL) \
+	$(if $(E2E_SHARD),hack/e2e-shards.sh run $(E2E_SHARD),go test -tags=e2e ./test/e2e/) \
+	$(E2E_GO_TEST_FLAGS) $(if $(FOCUS),-ginkgo.focus="$(FOCUS)")
+
+.PHONY: test-e2e
+test-e2e: setup-test-e2e manifests generate fmt vet helm-generate load-images-e2e ## Run the e2e tests. Expected an isolated environment using Kind. Set E2E_SHARD=<name> to run one shard of test/e2e/shards.json.
+	$(MAKE) run-e2e
 	$(MAKE) cleanup-test-e2e
+
+.PHONY: run-e2e
+run-e2e: ## Run the e2e tests against the existing e2e Kind cluster, without setup or teardown. Takes E2E_SHARD and FOCUS.
+	$(E2E_RUN)
+
+.PHONY: check-e2e-shards
+check-e2e-shards: ## Verify the shards in test/e2e/shards.json run every e2e spec exactly once (no cluster needed)
+	hack/e2e-shards.sh check
 
 .PHONY: cleanup-test-e2e
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
@@ -418,7 +442,7 @@ test-e2e-focus: setup-test-e2e manifests generate fmt vet helm-generate load-ima
 		echo "Error: FOCUS parameter is required. Usage: make test-e2e-focus FOCUS=\"Primary Storage\""; \
 		exit 1; \
 	fi
-	KIND_CLUSTER=$(KIND_CLUSTER) CONTAINER_TOOL=$(CONTAINER_TOOL) go test -tags=e2e ./test/e2e/ -v -timeout 100m -ginkgo.v -ginkgo.focus="$(FOCUS)" -ginkgo.timeout 90m
+	$(MAKE) run-e2e FOCUS="$(FOCUS)"
 	$(MAKE) cleanup-test-e2e
 
 STAGING_REGISTRY ?= ghcr.io/jupyter-infra/staging
@@ -428,39 +452,55 @@ STAGING_PLATFORM ?= linux/$(shell go env GOARCH)
 STAGING_TAG ?=
 STAGING_CHART_VERSION ?=
 
-.PHONY: test-e2e-staging
-test-e2e-staging: setup-test-e2e ## Run e2e tests against staging GHCR images and chart. Set STAGING_TAG and STAGING_CHART_VERSION.
+STAGING_IMAGES = jupyter-k8s-controller jupyter-k8s-rotator jupyter-k8s-authmiddleware
+E2E_STAGING_ENV = \
+	E2E_MANAGER_IMAGE=$(STAGING_REGISTRY)/jupyter-k8s-controller:$(STAGING_TAG) \
+	E2E_ROTATOR_IMAGE=$(STAGING_REGISTRY)/jupyter-k8s-rotator:$(STAGING_TAG) \
+	E2E_AUTHMIDDLEWARE_IMAGE=$(STAGING_REGISTRY)/jupyter-k8s-authmiddleware:$(STAGING_TAG) \
+	E2E_CHART_SOURCE=oci://$(STAGING_REGISTRY)/charts/jupyter-k8s \
+	E2E_CHART_VERSION=$(STAGING_CHART_VERSION)
+
+.PHONY: check-staging-vars
+check-staging-vars:
 	@if [ -z "$(STAGING_TAG)" ] || [ -z "$(STAGING_CHART_VERSION)" ]; then \
 		echo "Error: STAGING_TAG and STAGING_CHART_VERSION are required."; \
 		echo "Usage: make test-e2e-staging STAGING_TAG=v0.1.0-rc.1 STAGING_CHART_VERSION=0.1.0-rc.1"; \
 		exit 1; \
 	fi
+
+.PHONY: test-e2e-staging
+test-e2e-staging: check-staging-vars setup-test-e2e load-staging-images-e2e ## Run e2e tests against staging GHCR images and chart. Set STAGING_TAG and STAGING_CHART_VERSION (and optionally E2E_SHARD).
+	$(MAKE) run-e2e-staging
+	$(MAKE) cleanup-test-e2e
+
+.PHONY: run-e2e-staging
+run-e2e-staging: check-staging-vars ## Run the e2e tests against staging artifacts on the existing e2e Kind cluster. Takes E2E_SHARD and FOCUS.
+	@echo "Running e2e tests against staging artifacts..."
+	$(E2E_STAGING_ENV) $(E2E_RUN)
+
+.PHONY: pull-staging-images-e2e
+pull-staging-images-e2e: check-staging-vars ## Pull the staging images and build the application images, without a cluster
 	@echo "Pulling staging images..."
-	$(CONTAINER_TOOL) pull --platform $(STAGING_PLATFORM) $(STAGING_REGISTRY)/jupyter-k8s-controller:$(STAGING_TAG)
-	$(CONTAINER_TOOL) pull --platform $(STAGING_PLATFORM) $(STAGING_REGISTRY)/jupyter-k8s-rotator:$(STAGING_TAG)
-	$(CONTAINER_TOOL) pull --platform $(STAGING_PLATFORM) $(STAGING_REGISTRY)/jupyter-k8s-authmiddleware:$(STAGING_TAG)
+	for img in $(STAGING_IMAGES); do \
+		$(CONTAINER_TOOL) pull --platform $(STAGING_PLATFORM) $(STAGING_REGISTRY)/$$img:$(STAGING_TAG) || exit 1; \
+	done
+	$(MAKE) -C images build-all CONTAINER_TOOL=$(CONTAINER_TOOL)
+
+.PHONY: load-staging-images-e2e
+load-staging-images-e2e: pull-staging-images-e2e ## Pull the staging images and load them into the e2e Kind cluster
+	$(MAKE) kind-load-staging-images-e2e
+
+.PHONY: kind-load-staging-images-e2e
+kind-load-staging-images-e2e: check-staging-vars ## Load already-pulled staging images and application images into the e2e Kind cluster
 	@echo "Loading staging images into e2e cluster $(KIND_CLUSTER)..."
 	@mkdir -p /tmp/kind-images
-	$(CONTAINER_TOOL) save --platform $(STAGING_PLATFORM) $(STAGING_REGISTRY)/jupyter-k8s-controller:$(STAGING_TAG) -o /tmp/kind-images/staging-controller.tar
-	$(KIND) load image-archive /tmp/kind-images/staging-controller.tar --name $(KIND_CLUSTER)
-	rm -f /tmp/kind-images/staging-controller.tar
-	$(CONTAINER_TOOL) save --platform $(STAGING_PLATFORM) $(STAGING_REGISTRY)/jupyter-k8s-rotator:$(STAGING_TAG) -o /tmp/kind-images/staging-rotator.tar
-	$(KIND) load image-archive /tmp/kind-images/staging-rotator.tar --name $(KIND_CLUSTER)
-	rm -f /tmp/kind-images/staging-rotator.tar
-	$(CONTAINER_TOOL) save --platform $(STAGING_PLATFORM) $(STAGING_REGISTRY)/jupyter-k8s-authmiddleware:$(STAGING_TAG) -o /tmp/kind-images/staging-authmiddleware.tar
-	$(KIND) load image-archive /tmp/kind-images/staging-authmiddleware.tar --name $(KIND_CLUSTER)
-	rm -f /tmp/kind-images/staging-authmiddleware.tar
+	for img in $(STAGING_IMAGES); do \
+		$(CONTAINER_TOOL) save --platform $(STAGING_PLATFORM) $(STAGING_REGISTRY)/$$img:$(STAGING_TAG) -o /tmp/kind-images/staging-$$img.tar && \
+		$(KIND) load image-archive /tmp/kind-images/staging-$$img.tar --name $(KIND_CLUSTER) && \
+		rm -f /tmp/kind-images/staging-$$img.tar || exit 1; \
+	done
 	@echo "Loading application images into e2e cluster $(KIND_CLUSTER)..."
-	$(MAKE) -C images push-all-kind CLUSTER_NAME=$(KIND_CLUSTER) CONTAINER_TOOL=$(CONTAINER_TOOL)
-	@echo "Running e2e tests against staging artifacts..."
-	KIND_CLUSTER=$(KIND_CLUSTER) CONTAINER_TOOL=$(CONTAINER_TOOL) \
-		E2E_MANAGER_IMAGE=$(STAGING_REGISTRY)/jupyter-k8s-controller:$(STAGING_TAG) \
-		E2E_ROTATOR_IMAGE=$(STAGING_REGISTRY)/jupyter-k8s-rotator:$(STAGING_TAG) \
-		E2E_AUTHMIDDLEWARE_IMAGE=$(STAGING_REGISTRY)/jupyter-k8s-authmiddleware:$(STAGING_TAG) \
-		E2E_CHART_SOURCE=oci://$(STAGING_REGISTRY)/charts/jupyter-k8s \
-		E2E_CHART_VERSION=$(STAGING_CHART_VERSION) \
-		go test -tags=e2e ./test/e2e/ -v -timeout 100m -ginkgo.v -ginkgo.timeout 90m
-	$(MAKE) cleanup-test-e2e
+	$(MAKE) -C images kind-load-all CLUSTER_NAME=$(KIND_CLUSTER) CONTAINER_TOOL=$(CONTAINER_TOOL)
 
 .PHONY: teardown-kind
 teardown-kind: ## Tear down the Kind cluster, registry, and clean up images
@@ -493,10 +533,24 @@ load-images: docker-build build-rotator ## Build and load images into the Kind c
 	rm -f /tmp/kind-images/rotator.tar
 	$(MAKE) -C images push-all-kind CLUSTER_NAME=$(DEV_KIND_CLUSTER) CONTAINER_TOOL=$(CONTAINER_TOOL)
 
-.PHONY: load-images-e2e
-load-images-e2e: build-rotator build-authmiddleware ## Build and load all images into the e2e test Kind cluster
+.PHONY: build-manager-e2e
+build-manager-e2e: ## Build the manager image used by the e2e tests
 	@echo "Building manager image..."
 	$(CONTAINER_TOOL) build $(BUILD_OPTS) -t $(E2E_MANAGER_IMAGE) .
+
+.PHONY: build-app-images-e2e
+build-app-images-e2e: ## Build the application images used by the e2e tests
+	$(MAKE) -C images build-all CONTAINER_TOOL=$(CONTAINER_TOOL)
+
+.PHONY: build-images-e2e
+build-images-e2e: build-manager-e2e build-rotator build-authmiddleware build-app-images-e2e ## Build all e2e images, without a cluster (run with -j to build them in parallel)
+
+.PHONY: load-images-e2e
+load-images-e2e: build-images-e2e ## Build and load all images into the e2e test Kind cluster
+	$(MAKE) kind-load-images-e2e
+
+.PHONY: kind-load-images-e2e
+kind-load-images-e2e: ## Load already-built e2e images into the e2e test Kind cluster
 	@echo "Loading images into e2e test cluster ${KIND_CLUSTER}..."
 	@mkdir -p /tmp/kind-images
 	$(CONTAINER_TOOL) save $(E2E_MANAGER_IMAGE) -o /tmp/kind-images/manager.tar
@@ -508,7 +562,7 @@ load-images-e2e: build-rotator build-authmiddleware ## Build and load all images
 	$(CONTAINER_TOOL) save docker.io/library/authmiddleware:local -o /tmp/kind-images/authmiddleware.tar
 	$(KIND) load image-archive /tmp/kind-images/authmiddleware.tar --name $(KIND_CLUSTER)
 	rm -f /tmp/kind-images/authmiddleware.tar
-	$(MAKE) -C images push-all-kind CLUSTER_NAME=$(KIND_CLUSTER) CONTAINER_TOOL=$(CONTAINER_TOOL)
+	$(MAKE) -C images kind-load-all CLUSTER_NAME=$(KIND_CLUSTER) CONTAINER_TOOL=$(CONTAINER_TOOL)
 
 .PHONY: kubectl-kind
 kubectl-kind: ## Configure kubectl to use kind cluster
@@ -861,6 +915,12 @@ HELM_RELEASE ?= jupyter-k8s
 HELM_CHART_DIR ?= dist/chart
 ## Additional arguments to pass to helm commands
 HELM_EXTRA_ARGS ?=
+
+.PHONY: install-kubebuilder
+install-kubebuilder: ## Install kubebuilder $(KUBEBUILDER_VERSION) to /usr/local/bin (used by helm-generate; CI only)
+	curl -fsSL -o /tmp/kubebuilder "https://github.com/kubernetes-sigs/kubebuilder/releases/download/$(KUBEBUILDER_VERSION)/kubebuilder_$$(go env GOOS)_$$(go env GOARCH)"
+	chmod +x /tmp/kubebuilder
+	sudo mv /tmp/kubebuilder /usr/local/bin/kubebuilder
 
 .PHONY: install-helm
 install-helm: ## Install the latest version of Helm.

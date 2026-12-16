@@ -134,6 +134,7 @@ Ask user before running.
 - Run linter for e2e code: `make lint-e2e`
 - Run end-to-end tests (creates a separate kind cluster): `make test-e2e`
 - Run focused e2e tests: `make test-e2e-focus FOCUS="<selector name>"` (e.g., `FOCUS="Workspace Access Strategy"`)
+- Run one e2e shard: `make test-e2e E2E_SHARD=<name>` (shards in `test/e2e/shards.json`; list new test files there, and run `make check-e2e-shards` after editing it)
 
 ## Automated code review
 

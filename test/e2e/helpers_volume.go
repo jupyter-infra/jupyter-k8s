@@ -63,8 +63,21 @@ func deleteStorageClassForTest(storageClassName string) {
 
 // createPvcForTest creates an external PVC and waits for it to be created
 func createPvcForTest(pvcFilename, groupDir, subgroupDir string) {
+	ginkgo.GinkgoHelper()
 	ginkgo.By(fmt.Sprintf("creating external PVC %s", pvcFilename))
 	path := BuildTestResourcePath(pvcFilename, groupDir, subgroupDir)
+
+	// A previous spec's cleanup can return while its PVC of the same name is still terminating.
+	// Applying then lands on the terminating object, which disappears, and pods wait on a missing PVC.
+	ginkgo.By(fmt.Sprintf("waiting for any terminating PVC from %s to be gone", pvcFilename))
+	gomega.Eventually(func(g gomega.Gomega) {
+		cmd := exec.Command("kubectl", "get", "-f", path, "--ignore-not-found",
+			"-o", "jsonpath={.metadata.deletionTimestamp}")
+		output, err := utils.Run(cmd)
+		g.Expect(err).NotTo(gomega.HaveOccurred())
+		g.Expect(strings.TrimSpace(output)).To(gomega.BeEmpty(), "PVC is still terminating")
+	}).WithTimeout(2 * time.Minute).WithPolling(2 * time.Second).Should(gomega.Succeed())
+
 	cmd := exec.Command("kubectl", "apply", "-f", path)
 	_, err := utils.Run(cmd)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
